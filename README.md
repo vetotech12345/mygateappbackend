@@ -23,6 +23,11 @@ React society-admin dashboard. Multi-society, PostgreSQL, Redis, JWT + refresh t
 | Push (FCM) | Outbox, retries and token cleanup tested with the log provider; Firebase SDK initialisation tested with a generated key. **Real delivery not tested** (needs a Firebase project and device) |
 | Flutter / React integration | **Not tested end to end yet** — checklist in the mapping document |
 
+## Production deployment
+
+Single-VPS setup (Docker Compose + Caddy HTTPS + backups) and GitHub Actions CI/CD: see
+[deploy/README.md](deploy/README.md). Authorization regression tests: [scripts/security/](scripts/security/README.md).
+
 ## Quick start (Windows)
 
 Prerequisites: JDK 21+ (`java -version`), Docker Desktop running. Maven is not needed (the wrapper downloads it).

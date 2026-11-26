@@ -37,5 +37,6 @@ data/
 .env
 .env.*
 !.env.example
+!.env.prod.example
 *.log
 firebase*.json
