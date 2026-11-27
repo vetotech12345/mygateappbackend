@@ -77,8 +77,9 @@ class ParkingMigrationIT extends IntegrationTest {
             assertThat(jdbc.queryForList("SELECT permission FROM guard_permissions WHERE guard_id = ? ORDER BY permission",
                     String.class, guard)).containsExactly("STAFF_ATTENDANCE", "VISITOR_ENTRY");
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM society_parking_settings", Integer.class)).isZero();
+            // Migrated to the latest version: V9 brings residents to 16 permissions, V10 adds 4 more.
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM role_permissions WHERE role_code = 'RESIDENT'", Integer.class))
-                    .isEqualTo(16);
+                    .isEqualTo(20);
 
             // New constraints work on the upgraded schema.
             jdbc.update("INSERT INTO guard_permissions (guard_id, permission) VALUES (?, 'VEHICLE_ENTRY')", guard);

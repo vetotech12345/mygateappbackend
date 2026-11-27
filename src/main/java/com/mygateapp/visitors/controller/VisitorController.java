@@ -5,8 +5,10 @@ import com.mygateapp.visitors.dto.VisitorDtos;
 import com.mygateapp.visitors.enums.VisitorEnums.DisplayStatus;
 import com.mygateapp.visitors.enums.VisitorEnums.Scope;
 import com.mygateapp.visitors.enums.VisitorEnums.Source;
+import com.mygateapp.visitors.enums.VisitorEnums.VisitorType;
 import com.mygateapp.visitors.service.VisitorService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.time.Instant;
@@ -50,9 +52,11 @@ public class VisitorController {
             @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) UUID flatId,
+            @Parameter(description = "Visitor type code, e.g. SERVICE for the Flutter service-visit list")
+            @RequestParam(required = false) VisitorType type,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
-        return visitorService.list(new VisitorService.ListQuery(scope, status, q, from, flatId, null, page, size));
+        return visitorService.list(new VisitorService.ListQuery(scope, status, q, from, flatId, null, type, page, size));
     }
 
     @GetMapping("/visitors/{id}")
@@ -92,7 +96,7 @@ public class VisitorController {
     public PageResponse<VisitorDtos.VisitorResponse> invitations(@RequestParam(required = false) Scope scope,
                                                                  @RequestParam(required = false) Integer page,
                                                                  @RequestParam(required = false) Integer size) {
-        return visitorService.list(new VisitorService.ListQuery(scope, null, null, null, null, Source.INVITATION, page, size));
+        return visitorService.list(new VisitorService.ListQuery(scope, null, null, null, null, Source.INVITATION, null, page, size));
     }
 
     @PostMapping("/visitors/{id}/approve")
@@ -141,7 +145,7 @@ public class VisitorController {
     @Operation(summary = "Walk-ins waiting for a resident decision (same as GET /visitors?scope=PENDING)")
     public PageResponse<VisitorDtos.VisitorResponse> pending(@RequestParam(required = false) Integer page,
                                                              @RequestParam(required = false) Integer size) {
-        return visitorService.list(new VisitorService.ListQuery(Scope.PENDING, null, null, null, null, null, page, size));
+        return visitorService.list(new VisitorService.ListQuery(Scope.PENDING, null, null, null, null, null, null, page, size));
     }
 
     @GetMapping("/guards/active-visitors")
@@ -149,6 +153,6 @@ public class VisitorController {
     @Operation(summary = "Visitors currently inside (same as GET /visitors?scope=INSIDE)")
     public PageResponse<VisitorDtos.VisitorResponse> active(@RequestParam(required = false) Integer page,
                                                             @RequestParam(required = false) Integer size) {
-        return visitorService.list(new VisitorService.ListQuery(Scope.INSIDE, null, null, null, null, null, page, size));
+        return visitorService.list(new VisitorService.ListQuery(Scope.INSIDE, null, null, null, null, null, null, page, size));
     }
 }

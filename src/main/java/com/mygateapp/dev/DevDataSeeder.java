@@ -185,8 +185,8 @@ public class DevDataSeeder {
 
         User aarav = user("9876543210", "Aarav Mehta", "aarav.mehta@example.com", UserStatus.ACTIVE);
         FlatMembership aaravHome = resident(society, aarav, flatByLabel.get("A-1204"), FlatMembership.Occupancy.OWNER, admin, now);
-        familyMember(aaravHome, "Priya Mehta", "Spouse", "9876543211");
-        familyMember(aaravHome, "Kabir Mehta", "Son", null);
+        familyMember(aaravHome, "Priya Mehta", "SPOUSE", "9876543211", false);
+        familyMember(aaravHome, "Kabir Mehta", "SON", null, true);
         User newcomer = user("9876500002", null, null, UserStatus.ACTIVE);
         resident(society, newcomer, flatByLabel.get("B-402"), FlatMembership.Occupancy.TENANT, admin, now);
         User neha = user("9876500004", "Neha Sharma", null, UserStatus.ACTIVE);
@@ -265,10 +265,12 @@ public class DevDataSeeder {
         return membership;
     }
 
-    private void familyMember(FlatMembership membership, String name, String relation, String mobile) {
+    private void familyMember(FlatMembership membership, String name, String relation, String mobile, boolean minor) {
         FamilyMember member = new FamilyMember();
         member.setFlatMembershipId(membership.getId());
+        member.setFlatId(membership.getFlat().getId());
         member.setSocietyId(membership.getSocietyId());
+        member.setMinor(minor);
         member.setName(name);
         member.setRelation(relation);
         member.setMobile(mobile);

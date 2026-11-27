@@ -128,6 +128,25 @@ public class NotificationService {
         return loadPreferences(access.currentUserId());
     }
 
+    /** Keeps the entries whose key is a known {@link NotificationType}; others (from newer clients) are dropped. */
+    public static Map<NotificationType, Boolean> knownTypes(Map<String, Boolean> raw) {
+        Map<NotificationType, Boolean> result = new EnumMap<>(NotificationType.class);
+        if (raw == null) {
+            return result;
+        }
+        raw.forEach((key, enabled) -> {
+            if (key == null || enabled == null) {
+                return;
+            }
+            try {
+                result.put(NotificationType.valueOf(key.trim()), enabled);
+            } catch (IllegalArgumentException ignored) {
+                // a type this server does not know yet
+            }
+        });
+        return result;
+    }
+
     @Transactional
     public Map<NotificationType, Boolean> updatePreferences(Map<NotificationType, Boolean> changes) {
         UUID userId = access.currentUserId();

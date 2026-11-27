@@ -63,7 +63,7 @@ public class DashboardService {
         TimeRanges.Range today = today(societyId);
         MapSqlParameterSource p = params(societyId, today).addValue("flats", flats);
         return new DashboardDtos.ResidentDashboard(
-                visitorService.list(new VisitorService.ListQuery(VisitorEnums.Scope.PENDING, null, null, null, null, null, 0, 20)).content(),
+                visitorService.list(new VisitorService.ListQuery(VisitorEnums.Scope.PENDING, null, null, null, null, null, null, 0, 20)).content(),
                 deliveryService.list(Delivery.Scope.PENDING, null, null, null, 0, 20).content(),
                 count("""
                         SELECT COUNT(*) FROM visitors WHERE flat_id IN (:flats)

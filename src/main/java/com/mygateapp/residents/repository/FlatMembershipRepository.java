@@ -26,6 +26,15 @@ public interface FlatMembershipRepository extends JpaRepository<FlatMembership, 
             """)
     List<FlatMembership> findHistoryForFlat(@Param("flatId") UUID flatId);
 
+    /** Active memberships of a flat (owners and tenants first, then FAMILY app access), oldest first. */
+    @Query("""
+            SELECT m FROM FlatMembership m JOIN FETCH m.user
+            WHERE m.flat.id = :flatId AND m.status = com.mygateapp.residents.entity.FlatMembership.Status.ACTIVE
+            ORDER BY CASE WHEN m.occupancy = com.mygateapp.residents.entity.FlatMembership.Occupancy.FAMILY THEN 1 ELSE 0 END,
+                     m.createdAt
+            """)
+    List<FlatMembership> findActiveForFlat(@Param("flatId") UUID flatId);
+
     @Query("""
             SELECT COUNT(m) > 0 FROM FlatMembership m
             WHERE m.flat.id = :flatId AND m.user.id = :userId AND m.status IN :statuses

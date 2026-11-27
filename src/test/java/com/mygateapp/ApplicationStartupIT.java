@@ -29,16 +29,17 @@ class ApplicationStartupIT extends IntegrationTest {
         MigrationInfo[] applied = flyway.info().applied();
         assertThat(applied).hasSizeGreaterThanOrEqualTo(9);
         assertThat(flyway.info().pending()).isEmpty();
-        // V8: 5 gate permissions; V9 adds PARKING_VIEW and GATE_VEHICLE_OPERATE.
+        // V8: 5 gate permissions; V9 adds PARKING_VIEW and GATE_VEHICLE_OPERATE; V10 adds EMERGENCY_RESPOND.
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM role_permissions WHERE role_code = 'GUARD'", Integer.class))
-                .isEqualTo(7);
+                .isEqualTo(8);
     }
 
     @Test
     void historyTablesAreImmutable() {
-        // V4/V6/V7: visitor, delivery, complaint history and audit log; V9: parking movements, payment events, receipts.
+        // V4/V6/V7: visitor, delivery, complaint history and audit log; V9: parking movements, payment events, receipts;
+        // V10: gate pass, kid exit pass and emergency alert history.
         assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'trg_%_immutable'", Integer.class)).isEqualTo(7);
+                "SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'trg_%_immutable'", Integer.class)).isEqualTo(10);
     }
 
     @Test

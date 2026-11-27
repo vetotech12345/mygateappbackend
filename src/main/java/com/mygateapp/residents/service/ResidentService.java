@@ -13,6 +13,7 @@ import com.mygateapp.notifications.enums.NotificationType;
 import com.mygateapp.notifications.service.NotificationService;
 import com.mygateapp.residents.dto.ResidentDtos;
 import com.mygateapp.residents.entity.FamilyMember;
+import com.mygateapp.residents.entity.FamilyRelation;
 import com.mygateapp.residents.entity.FlatMembership;
 import com.mygateapp.residents.repository.FamilyMemberRepository;
 import com.mygateapp.residents.repository.FlatMembershipRepository;
@@ -90,6 +91,7 @@ public class ResidentService {
                 throw new ApiException(ErrorCode.NOT_FLAT_OWNER);
             }
         }
+        requireRegisteredOccupancy(request.occupancy());
         User user = userService.findOrCreate(request.countryCode(), request.mobile(), request.name(), request.email());
         if (flatMemberships.existsOpen(flat.getId(), user.getId(), OPEN)) {
             throw new ApiException(ErrorCode.RESIDENT_ALREADY_LINKED);
@@ -198,6 +200,7 @@ public class ResidentService {
         if (flatMemberships.existsOpen(target.getId(), current.getUser().getId(), OPEN)) {
             throw new ApiException(ErrorCode.RESIDENT_ALREADY_LINKED);
         }
+        requireRegisteredOccupancy(request.occupancy());
         boolean wasPrimary = current.isPrimary();
         LocalDate start = request.startDate() != null ? request.startDate() : today(target);
         endMembership(current, start, request.reason() != null ? request.reason() : "Transferred");
@@ -230,6 +233,7 @@ public class ResidentService {
         if (request.email() != null) {
             user.setEmail(Strings.trimToNull(request.email()) == null ? null : request.email().trim().toLowerCase());
         }
+        requireRegisteredOccupancy(request.occupancy());
         if (request.occupancy() != null) {
             membership.setOccupancy(request.occupancy());
         }
@@ -301,8 +305,10 @@ public class ResidentService {
         FamilyMember member = new FamilyMember();
         member.setFlatMembershipId(membership.getId());
         member.setSocietyId(membership.getSocietyId());
+        member.setFlatId(membership.getFlat().getId());
+        member.setCreatedBy(access.currentUserId());
         member.setName(request.name().trim());
-        member.setRelation(request.relation().trim());
+        member.setRelation(FamilyRelation.parse(request.relation()).name());
         member.setMobile(MobileNumbers.normalizeOptional(request.mobile(), "mobile"));
         familyMembers.save(member);
         return toFamily(member, membership.getFlat().getId());
@@ -317,10 +323,20 @@ public class ResidentService {
         if (!membership.getUser().getId().equals(access.currentUserId())) {
             throw new ApiException(ErrorCode.FAMILY_MEMBER_NOT_FOUND);
         }
+        if (member.getAccessMembershipId() != null) {
+            throw new ApiException(ErrorCode.DATA_CONFLICT, "This member has app access. Remove them from My Family in the app.");
+        }
         familyMembers.delete(member);
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** Admins register owners and tenants; FAMILY memberships are created from the app (family app access). */
+    private static void requireRegisteredOccupancy(FlatMembership.Occupancy occupancy) {
+        if (occupancy == FlatMembership.Occupancy.FAMILY) {
+            throw ApiException.field("occupancy", "Family members get app access from the resident app, not here.");
+        }
+    }
 
     private FlatMembership requireForManage(UUID id) {
         FlatMembership membership = flatMemberships.findById(id).orElseThrow(() -> new ApiException(ErrorCode.RESIDENT_NOT_FOUND));
@@ -356,7 +372,7 @@ public class ResidentService {
      * Keeps the society-level RESIDENT membership in step with the user's flats: ACTIVE with any active flat, PENDING
      * with only pending requests, INACTIVE otherwise.
      */
-    private void syncSocietyMembership(UUID societyId, UUID userId) {
+    void syncSocietyMembership(UUID societyId, UUID userId) {
         long active = flatMemberships.countByUserIdAndSocietyIdAndStatus(userId, societyId, FlatMembership.Status.ACTIVE);
         long pending = flatMemberships.countByUserIdAndSocietyIdAndStatus(userId, societyId, FlatMembership.Status.PENDING);
         SocietyMembership.Status target = active > 0 ? SocietyMembership.Status.ACTIVE
@@ -407,7 +423,7 @@ public class ResidentService {
     }
 
     private static ResidentDtos.FamilyMemberResponse toFamily(FamilyMember f, UUID flatId) {
-        return new ResidentDtos.FamilyMemberResponse(f.getId(), flatId, f.getName(), f.getRelation(), f.getMobile());
+        return new ResidentDtos.FamilyMemberResponse(f.getId(), flatId, f.getName(), f.relationCode().label(), f.getMobile());
     }
 
     private LocalDate today(Flat flat) {

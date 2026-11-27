@@ -69,8 +69,9 @@ public class NotificationController {
     }
 
     @PutMapping("/users/me/notification-preferences")
-    public Map<NotificationType, Boolean> updatePreferences(@RequestBody Map<NotificationType, Boolean> preferences) {
-        return notificationService.updatePreferences(preferences);
+    @Operation(summary = "Change push preferences. Unknown type codes are ignored, so a newer app never gets a 400.")
+    public Map<NotificationType, Boolean> updatePreferences(@RequestBody Map<String, Boolean> preferences) {
+        return notificationService.updatePreferences(NotificationService.knownTypes(preferences));
     }
 
     @PostMapping("/devices")

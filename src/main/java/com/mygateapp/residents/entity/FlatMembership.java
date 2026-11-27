@@ -27,7 +27,8 @@ import lombok.Setter;
 @Setter
 public class FlatMembership extends VersionedEntity {
 
-    public enum Occupancy { OWNER, TENANT }
+    /** FAMILY: a household member given app access by the flat's residents (V10); not a registered resident. */
+    public enum Occupancy { OWNER, TENANT, FAMILY }
 
     public enum Status { PENDING, ACTIVE, REJECTED, ENDED }
 

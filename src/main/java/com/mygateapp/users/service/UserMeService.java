@@ -132,7 +132,7 @@ public class UserMeService {
         List<UserMeResponse.FamilyMemberView> family = active.isEmpty() ? List.of()
                 : familyMembers.findByFlatMembershipIdInOrderByCreatedAt(active.stream().map(FlatMembership::getId).toList())
                 .stream()
-                .map(f -> new UserMeResponse.FamilyMemberView(f.getId(), f.getName(), f.getRelation(), f.getMobile()))
+                .map(f -> new UserMeResponse.FamilyMemberView(f.getId(), f.getName(), f.relationCode().label(), f.getMobile()))
                 .toList();
         return new UserMeResponse.ResidentBlock(society, flats,
                 primary.map(m -> m.getFlat().getId()).orElse(null),

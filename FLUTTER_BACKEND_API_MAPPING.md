@@ -324,7 +324,7 @@ None of these exist in Flutter. All are implemented and covered by integration t
 | 11 | Image URLs: Flutter caches `/users/me` JSON (incl. `avatarUrl`) | URLs are signed and expire (1 h). Flutter should refresh `/users/me` rather than rely on cached URLs. |
 | 12 | FCM target: Flutter comments say firebase_messaging 17 reports a *Firebase Installation ID* via `onRegistered` and "the backend should use it as the FCM send target" | Backend sends to the registered value with the Admin SDK `Message.setToken(...)`. **Not verified** — needs a real Firebase project and device. If FCM rejects FIDs as tokens, Flutter must register the FCM registration token instead. |
 | 13 | Complaint status changes in Flutter "come from the admin panel" | `PATCH /complaints/{id}/status` for admins; residents may close a `RESOLVED` complaint (optional for Flutter). |
-| 14 | Family members are display-only in Flutter | Backend adds `/residents/me/family-members` CRUD; Flutter has no UI for it yet (planned feature). |
+| 14 | Family members: Flutter now manages them per flat (`/flats/{flatId}/family-members`, with `minor` and `appAccess`) | Served since V10 (§12). The older `/residents/me/family-members` stays for compatibility and still returns relation labels (`Spouse`). |
 | 15 | Flutter has no society-context selector | Not needed for single-society users. Multi-society users get a default context; Flutter may send `X-Society-Id` later. |
 
 ---
@@ -380,3 +380,28 @@ To be executed once both projects run together (`flutter run --dart-define=USE_M
 
 Timestamps: the backend emits UTC instants with up to 6 fractional digits (`2026-11-04T07:01:03.545641Z`), which
 `DateTime.tryParse` accepts.
+
+## 12. Resident household, community and safety (V10, added 2026-11-27)
+
+Built to the Flutter contract in `mygateapp/docs/API_INTEGRATION.md` and the JSON comments in the Flutter DTO files.
+Migration `V10__resident_safety_and_community.sql`; tests `HouseholdIT`, `CommunityIT`, `SafetyIT`.
+
+| Flutter feature | Endpoints | Who | Notes |
+| --- | --- | --- | --- |
+| Family members | `GET/POST /flats/{flatId}/family-members`, `PUT/DELETE /flats/{flatId}/family-members/{id}` | residents of the flat | Registered residents first (`registeredResident: true`, read-only, 403). Max 10 (409). `appAccess` needs a mobile and an adult; it creates a `FAMILY` flat membership (own OTP sign-in). Turning it off or deleting ends the membership and revokes the member's sessions (next call 401). |
+| Pets | `GET/POST /flats/{flatId}/pets`, `PUT/DELETE /flats/{flatId}/pets/{id}` | residents of the flat | Max 6 (409); `vaccinatedUntil` is a date within 3 years. |
+| Service visits | `GET /visitors?type=SERVICE` | both | New `type` filter (any visitor type code). |
+| Directory | `GET /directory/contacts`, `GET /directory/residents?q=`, `GET/PUT /directory/me` | residents | Contacts = society office phone, guards on duty at their gate, national emergency numbers (no committee data source yet). `mobile` is null unless that resident set `showMobile`. |
+| Polls | `GET /polls?scope=OPEN\|CLOSED`, `GET /polls/{id}`, `POST /polls`, `POST /polls/{id}/vote`, `POST /polls/{id}/close` | residents | Sends `POLL`. Vote changeable while open; close = creator only. |
+| Events | `GET /events?scope=UPCOMING\|PAST`, `GET /events/{id}`, `POST /events`, `PUT /events/{id}/rsvp`, `POST /events/{id}/cancel` | residents | Sends `EVENT`; organizer marked going (1); cancel = organizer only, tells everyone who RSVP'd. |
+| Feedback | `POST /feedback` | any signed-in user | 201 `{id, createdAt}`; at most 10 per hour per user. |
+| Gate passes | `GET /gate-passes?scope=CURRENT\|PAST`, `GET /gate-passes/{id}`, `GET /gate-passes/verify?code=`, `POST /gate-passes`, `POST /gate-passes/{id}/cancel`, `/allow-exit`, `/reject` | resident creates / cancels; guard (on duty, `VISITOR_ENTRY`) verifies, lets out, stops | One use; 6-digit code unique among ACTIVE passes; exit from 30 min before `validFrom`; sends `GATE_PASS_UPDATE`; unused passes expire (job). |
+| Kid exit passes | `GET /kid-exit-passes?scope=CURRENT\|PAST`, `GET /kid-exit-passes/{id}`, `POST /kid-exit-passes`, `POST /kid-exit-passes/{id}/cancel`, `/exit`, `/return` | parent creates / cancels; guard records exit / return | Child must be a minor family member of the flat; overlap 409; exit from 15 min before `validFrom`; sends `KID_EXIT_UPDATE`. |
+| Emergency alerts (SOS) | `GET /emergency-alerts?active=`, `GET /emergency-alerts/{id}`, `POST /emergency-alerts`, `POST /emergency-alerts/{id}/acknowledge`, `/respond`, `/resolve`, `/cancel` | resident raises / cancels; any guard of the society responds | One open alert per flat (409). `EMERGENCY_ALERT` to every guard (on or off duty) and the flat's other residents; `EMERGENCY_ALERT_UPDATE` on every change. Both mandatory (high-priority push). `Idempotency-Key` honoured. |
+
+Notification types added: `EMERGENCY_ALERT`, `EMERGENCY_ALERT_UPDATE`, `KID_EXIT_UPDATE`, `GATE_PASS_UPDATE`, `POLL`,
+`EVENT`. `PUT /users/me/notification-preferences` now ignores type codes it does not know instead of failing with 400.
+
+Not done (needs a decision or Flutter work): SMS/call to family members without app access during an SOS;
+a committee/contacts admin API; Flutter `OccupancyType` has no `FAMILY`, so a family member with app access is shown
+as "Owner" on the Society screen.

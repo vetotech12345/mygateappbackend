@@ -1,6 +1,6 @@
 package com.mygateapp.notifications.enums;
 
-/** Notification types. Values match the Flutter {@code NotificationType} enum. */
+/** Notification types. Values match the Flutter {@code NotificationType} enum (wire form UPPER_SNAKE_CASE). */
 public enum NotificationType {
     VISITOR_APPROVAL_REQUEST(true),
     VISITOR_APPROVED(false),
@@ -12,9 +12,21 @@ public enum NotificationType {
     ANNOUNCEMENT(false),
     GENERAL(false),
     /** Vehicle registration, parking requests, visitor vehicles, sessions, permits and payments. */
-    PARKING_UPDATE(false);
+    PARKING_UPDATE(false),
+    /** A resident raised an SOS: sent to every guard of the society and the flat's other residents. */
+    EMERGENCY_ALERT(true),
+    /** An SOS was acknowledged, responded to, resolved or cancelled. */
+    EMERGENCY_ALERT_UPDATE(true),
+    /** A child left or came back on a kid exit pass. */
+    KID_EXIT_UPDATE(false),
+    /** Security let the items of a gate pass out, or stopped them. */
+    GATE_PASS_UPDATE(false),
+    /** A resident started a society poll. */
+    POLL(false),
+    /** A society event was announced or cancelled. */
+    EVENT(false);
 
-    /** Mandatory types are always pushed: gate entry depends on them. */
+    /** Mandatory types are always pushed: gate entry and safety depend on them. */
     private final boolean mandatory;
 
     NotificationType(boolean mandatory) {

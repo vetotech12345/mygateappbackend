@@ -38,6 +38,7 @@ import com.mygateapp.visitors.enums.VisitorEnums.DisplayStatus;
 import com.mygateapp.visitors.enums.VisitorEnums.EventType;
 import com.mygateapp.visitors.enums.VisitorEnums.Scope;
 import com.mygateapp.visitors.enums.VisitorEnums.Source;
+import com.mygateapp.visitors.enums.VisitorEnums.VisitorType;
 import com.mygateapp.visitors.repository.VisitorEventRepository;
 import com.mygateapp.visitors.repository.VisitorRepository;
 import jakarta.persistence.criteria.Join;
@@ -318,7 +319,7 @@ public class VisitorService {
     // ------------------------------------------------------------------- reads
 
     public record ListQuery(Scope scope, DisplayStatus status, String search, Instant from, UUID flatId,
-                            Source source, Integer page, Integer size) {
+                            Source source, VisitorType visitorType, Integer page, Integer size) {
     }
 
     @Transactional(readOnly = true)
@@ -516,6 +517,9 @@ public class VisitorService {
             }
             if (query.source() != null) {
                 predicates.add(cb.equal(root.get("source"), query.source()));
+            }
+            if (query.visitorType() != null) {
+                predicates.add(cb.equal(root.get("visitorType"), query.visitorType()));
             }
             var approval = root.<ApprovalStatus>get("approvalStatus");
             var movement = root.get("movement").<MovementStatus>get("status");

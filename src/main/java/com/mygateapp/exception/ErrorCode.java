@@ -187,7 +187,36 @@ public enum ErrorCode {
     PAYMENT_INVALID_STATE(HttpStatus.CONFLICT, "This payment cannot be changed in its current state."),
     NOTHING_TO_PAY(HttpStatus.CONFLICT, "There is nothing outstanding to pay."),
     ONLINE_PAYMENT_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Online payment is not available. Pay at the gate or the society office."),
-    RECEIPT_NOT_FOUND(HttpStatus.NOT_FOUND, "This receipt does not exist.");
+    RECEIPT_NOT_FOUND(HttpStatus.NOT_FOUND, "This receipt does not exist."),
+
+    // Household (V10)
+    FAMILY_LIMIT_REACHED(HttpStatus.CONFLICT, "A flat can have at most 10 family members."),
+    REGISTERED_RESIDENT_READ_ONLY(HttpStatus.FORBIDDEN, "Owners and tenants are managed by the society office."),
+    OWN_FAMILY_RECORD(HttpStatus.FORBIDDEN, "You cannot change or remove your own record."),
+    PET_NOT_FOUND(HttpStatus.NOT_FOUND, "This pet is not registered."),
+    PET_LIMIT_REACHED(HttpStatus.CONFLICT, "A flat can register at most 6 pets."),
+
+    // Community (V10)
+    POLL_NOT_FOUND(HttpStatus.NOT_FOUND, "This poll no longer exists."),
+    POLL_CLOSED(HttpStatus.CONFLICT, "This poll is closed."),
+    NOT_POLL_CREATOR(HttpStatus.FORBIDDEN, "Only the person who started this poll can close it."),
+    EVENT_NOT_FOUND(HttpStatus.NOT_FOUND, "This event no longer exists."),
+    EVENT_CLOSED(HttpStatus.CONFLICT, "This event is cancelled or already over."),
+    NOT_EVENT_ORGANIZER(HttpStatus.FORBIDDEN, "Only the organizer can cancel this event."),
+
+    // Gate passes, kid exit passes and emergency alerts (V10)
+    GATE_PASS_NOT_FOUND(HttpStatus.NOT_FOUND, "No gate pass matches this code."),
+    GATE_PASS_NOT_ACTIVE(HttpStatus.CONFLICT, "This gate pass has already been used, cancelled or has expired."),
+    GATE_PASS_NOT_VALID_NOW(HttpStatus.CONFLICT, "This gate pass is not valid at this time."),
+    KID_PASS_NOT_FOUND(HttpStatus.NOT_FOUND, "This kid exit pass does not exist."),
+    KID_PASS_NOT_ACTIVE(HttpStatus.CONFLICT, "This pass is no longer active."),
+    KID_PASS_NOT_VALID_NOW(HttpStatus.CONFLICT, "This pass is not valid at this time."),
+    KID_PASS_NOT_OUT(HttpStatus.CONFLICT, "The child has not left on this pass."),
+    KID_PASS_OVERLAP(HttpStatus.CONFLICT, "This child already has a pass for this time."),
+    ALERT_NOT_FOUND(HttpStatus.NOT_FOUND, "This emergency alert does not exist."),
+    ALERT_ALREADY_OPEN(HttpStatus.CONFLICT, "Your flat already has an open emergency alert. Security has been told."),
+    ALERT_ALREADY_TAKEN(HttpStatus.CONFLICT, "Another guard has already taken this alert."),
+    ALERT_CLOSED(HttpStatus.CONFLICT, "This emergency alert is already closed.");
 
     private final HttpStatus status;
     private final String defaultMessage;
