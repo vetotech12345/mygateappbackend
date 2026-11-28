@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Back up the SafeGate database (from the Docker Postgres) and uploaded files. Keeps the last $KEEP_DAYS days.
-# Runs nightly from cron (setup-hostinger.sh adds it) and before every backend deploy.
+# Runs nightly from cron (bootstrap-hostinger.sh adds it) and before every backend deploy.
 #   15 2 * * *  /opt/safegate-be/backup.sh >> /opt/safegate-be/backups/backup.log 2>&1
 # Copy /opt/safegate-be/backups off the server too (rclone/rsync) - a backup on the same disk is not a backup.
 set -euo pipefail

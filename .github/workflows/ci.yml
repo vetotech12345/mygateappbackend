@@ -136,6 +136,11 @@ jobs:
     env:
       HOSTINGER_HOST: ${{ secrets.HOSTINGER_HOST || vars.HOSTINGER_HOST }}
       HOSTINGER_USER: ${{ secrets.HOSTINGER_USER || vars.HOSTINGER_USER }}
+      # Temporary hosts until SafeGate has its own domain; set these repository variables to switch.
+      API_DOMAIN: ${{ vars.SAFEGATE_API_DOMAIN || 'safegate-api.mytripsafar.com' }}
+      ADMIN_DOMAIN: ${{ vars.SAFEGATE_ADMIN_DOMAIN || 'safegate-admin.mytripsafar.com' }}
+      SITE_DOMAIN: ${{ vars.SAFEGATE_SITE_DOMAIN || 'safegate.mytripsafar.com' }}
+      ADMIN_APP_DIR: ${{ vars.SAFEGATE_ADMIN_APP_DIR || '/opt/safegate-admin' }}
     steps:
       - uses: actions/checkout@v5
       - name: Configure SSH
@@ -150,31 +155,72 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$HOSTINGER_SSH_KEY" > ~/.ssh/hostinger_key && chmod 600 ~/.ssh/hostinger_key
           printf '%s\n' "$HOSTINGER_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 600 ~/.ssh/known_hosts
-      - name: Upload compose file and scripts
+          cat >> ~/.ssh/config <<EOF
+          Host vps
+            HostName $HOSTINGER_HOST
+            User $HOSTINGER_USER
+            Port $HOSTINGER_PORT
+            IdentityFile ~/.ssh/hostinger_key
+            StrictHostKeyChecking yes
+            BatchMode yes
+          EOF
+      - name: Create the app folders (first deploy)
         run: |
-          remote="${HOSTINGER_USER}@${HOSTINGER_HOST}"
-          opts=(-i ~/.ssh/hostinger_key -o StrictHostKeyChecking=yes -o BatchMode=yes)
-          ssh "${opts[@]}" -p "$HOSTINGER_PORT" "$remote" "test -f '$HOSTINGER_APP_DIR/.env'" \
-            || { echo "::error::$HOSTINGER_APP_DIR/.env missing on the VPS - run deploy/setup-hostinger.sh once"; exit 1; }
-          scp "${opts[@]}" -P "$HOSTINGER_PORT" \
-            deploy/docker-compose.hostinger.yml deploy/deploy-hostinger.sh deploy/backup.sh \
-            deploy/create-super-admin.sh deploy/setup-nginx.sh "$remote:$HOSTINGER_APP_DIR/"
-          ssh "${opts[@]}" -p "$HOSTINGER_PORT" "$remote" "mkdir -p '$HOSTINGER_APP_DIR/nginx'"
-          scp "${opts[@]}" -P "$HOSTINGER_PORT" deploy/nginx/*.conf "$remote:$HOSTINGER_APP_DIR/nginx/"
+          ssh vps "BE=$(printf '%q' "$HOSTINGER_APP_DIR") AD=$(printf '%q' "$ADMIN_APP_DIR") bash -s" <<'REMOTE'
+          set -euo pipefail
+          if [ -w "$BE" ] && [ -w "$AD" ]; then exit 0; fi
+          me=$(id -un)
+          if [ "$(id -u)" = 0 ]; then mkdir -p "$BE" "$AD"
+          elif sudo -n true 2>/dev/null; then sudo -n mkdir -p "$BE" "$AD" && sudo -n chown "$me:" "$BE" "$AD"
+          else
+            echo "::error::$me cannot create $BE and $AD and has no passwordless sudo. Run this ONCE on the VPS, then re-run the workflow:  sudo mkdir -p $BE $AD && sudo chown $me: $BE $AD"
+            exit 1
+          fi
+          REMOTE
+      - name: Upload compose file, scripts and nginx templates
+        run: |
+          scp -q deploy/docker-compose.hostinger.yml deploy/deploy-hostinger.sh deploy/bootstrap-hostinger.sh \
+            deploy/backup.sh deploy/create-super-admin.sh deploy/setup-nginx.sh "vps:$HOSTINGER_APP_DIR/"
+          ssh vps "mkdir -p '$HOSTINGER_APP_DIR/nginx' && chmod +x '$HOSTINGER_APP_DIR'/*.sh"
+          scp -q deploy/nginx/*.conf "vps:$HOSTINGER_APP_DIR/nginx/"
+      - name: Sync settings and secrets, nginx + HTTPS
+        env:
+          ACME_EMAIL: ${{ vars.SAFEGATE_ACME_EMAIL }}
+          SMS_PROVIDER: ${{ vars.SAFEGATE_SMS_PROVIDER || 'twilio' }}
+          SMS_ACCOUNT_ID: ${{ secrets.SAFEGATE_SMS_ACCOUNT_ID }}
+          SMS_API_KEY: ${{ secrets.SAFEGATE_SMS_API_KEY }}
+          SMS_SENDER_ID: ${{ secrets.SAFEGATE_SMS_SENDER_ID }}
+          FIREBASE_JSON_B64: ${{ secrets.SAFEGATE_FIREBASE_JSON_B64 }}
+        # Secrets travel on stdin (never on the remote command line, where other users could see them in ps).
+        run: |
+          {
+            for k in API_DOMAIN ADMIN_DOMAIN SITE_DOMAIN ACME_EMAIL SMS_PROVIDER SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID; do
+              printf '%s=%s\n' "$k" "$(printf '%s' "${!k}" | tr -d '\r\n')"
+            done
+            printf 'FIREBASE_JSON_B64=%s\n' "$(printf '%s' "$FIREBASE_JSON_B64" | tr -d '\r\n ')"
+          } | ssh vps "cd '$HOSTINGER_APP_DIR' && ADMIN_DIR='$ADMIN_APP_DIR' ./bootstrap-hostinger.sh"
       - name: Run remote deployment
         env:
           IMAGE: ${{ needs.image.outputs.image }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          remote="${HOSTINGER_USER}@${HOSTINGER_HOST}"
           u="$(printf '%s' "$DOCKERHUB_USERNAME" | tr -d '[:space:]')"
           t="$(printf '%s' "$DOCKERHUB_TOKEN" | tr -d '\r\n')"
-          ssh -i ~/.ssh/hostinger_key -o StrictHostKeyChecking=yes -o BatchMode=yes -p "$HOSTINGER_PORT" "$remote" \
-            "APP_DIR=$(printf '%q' "$HOSTINGER_APP_DIR") SAFEGATE_IMAGE=$(printf '%q' "$IMAGE") DOCKERHUB_USERNAME=$(printf '%q' "$u") DOCKERHUB_TOKEN=$(printf '%q' "$t") bash -s" <<'REMOTE'
+          # Credentials go through stdin into a 0600 file that the remote script deletes, never onto a command line.
+          printf '%s\n%s\n' "$u" "$t" | ssh vps "umask 077 && cat > '$HOSTINGER_APP_DIR/.dockerhub.ci'"
+          ssh vps "APP_DIR=$(printf '%q' "$HOSTINGER_APP_DIR") SAFEGATE_IMAGE=$(printf '%q' "$IMAGE") bash -s" <<'REMOTE'
           set -euo pipefail
           cd "$APP_DIR"
-          chmod +x ./*.sh
+          trap 'rm -f .dockerhub.ci; docker logout docker.io >/dev/null 2>&1 || true' EXIT
+          { IFS= read -r DOCKERHUB_USERNAME; IFS= read -r DOCKERHUB_TOKEN; } < .dockerhub.ci
+          export DOCKERHUB_USERNAME DOCKERHUB_TOKEN
           ./deploy-hostinger.sh
-          docker logout docker.io >/dev/null 2>&1 || true
           REMOTE
+      - name: Smoke test over HTTPS
+        run: |
+          for i in $(seq 1 12); do
+            if curl -fsS -m 10 "https://$API_DOMAIN/actuator/health" | grep -q '"UP"'; then echo "https://$API_DOMAIN is UP"; exit 0; fi
+            sleep 10
+          done
+          echo "::warning::https://$API_DOMAIN/actuator/health is not answering yet. The container is healthy on the VPS; check the DNS A records and the nginx/HTTPS warning in the previous steps."

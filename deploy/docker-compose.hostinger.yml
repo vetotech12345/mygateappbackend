@@ -16,7 +16,7 @@ services:
     image: ${SAFEGATE_IMAGE:?Set SAFEGATE_IMAGE in .env}
     restart: unless-stopped
     env_file:
-      - ${APP_ENV_FILE:-/etc/safegate/safegate.env}
+      - ${APP_ENV_FILE:-./app.env}     # JWT, SMS, push secrets (written by bootstrap-hostinger.sh, chmod 600)
     environment:
       SPRING_PROFILES_ACTIVE: prod
       TZ: ${TZ:-Asia/Kolkata}

@@ -33,7 +33,7 @@ NEW_IMAGE="${!IMAGE_VAR:-}"
 unset "$IMAGE_VAR"
 
 [ -f "$COMPOSE_FILE" ]     || die "Missing $APP_DIR/$COMPOSE_FILE"
-[ -f "$COMPOSE_ENV_FILE" ] || die "Missing $APP_DIR/$COMPOSE_ENV_FILE - run setup-hostinger.sh once (deploy/README.md)"
+[ -f "$COMPOSE_ENV_FILE" ] || die "Missing $APP_DIR/$COMPOSE_ENV_FILE - bootstrap-hostinger.sh writes it (the pipeline runs it first)"
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required"
 
 # ---- env file checks ----
@@ -41,7 +41,7 @@ env_value() { grep -E "^$2=" "$1" | tail -1 | cut -d= -f2- || true; }
 
 validate_env_file() {
   local file=$1 n=0 line
-  [ -r "$file" ] || die "Cannot read $file (owner/permissions? see deploy/README.md)"
+  [ -r "$file" ] || die "Cannot read $file (owner/permissions?)"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
@@ -68,12 +68,13 @@ reject_placeholder "$COMPOSE_ENV_FILE" ADMIN_DOMAIN
 reject_placeholder "$COMPOSE_ENV_FILE" SITE_DOMAIN
 
 APP_ENV_FILE=$(env_value "$COMPOSE_ENV_FILE" APP_ENV_FILE)
-APP_ENV_FILE=${APP_ENV_FILE:-/etc/safegate/safegate.env}
+APP_ENV_FILE=${APP_ENV_FILE:-./app.env}
 validate_env_file "$APP_ENV_FILE"
 reject_placeholder "$APP_ENV_FILE" JWT_SECRET 32
 if [ "$(env_value "$APP_ENV_FILE" SMS_PROVIDER)" != "mock" ]; then
   reject_placeholder "$APP_ENV_FILE" SMS_ACCOUNT_ID
   reject_placeholder "$APP_ENV_FILE" SMS_API_KEY
+  reject_placeholder "$APP_ENV_FILE" SMS_SENDER_ID
 fi
 
 # ---- pull ----
