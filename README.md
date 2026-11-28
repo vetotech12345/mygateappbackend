@@ -25,7 +25,7 @@ React society-admin dashboard. Multi-society, PostgreSQL, Redis, JWT + refresh t
 
 ## Production deployment
 
-Single-VPS setup (Docker Compose + Caddy HTTPS + backups) and GitHub Actions CI/CD: see
+Hostinger VPS setup (Docker Compose behind the host nginx, Docker Hub images, backups, auto-rollback) and GitHub Actions CI/CD: see
 [deploy/README.md](deploy/README.md). Authorization regression tests: [scripts/security/](scripts/security/README.md).
 
 ## Quick start (Windows)

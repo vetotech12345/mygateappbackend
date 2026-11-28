@@ -1,146 +1,212 @@
-# Deploying SafeGate to a single VPS
+# SafeGate – Hostinger VPS deployment
 
-One Linux server runs everything with Docker Compose:
+SafeGate usi Hostinger VPS par chalta hai jahan TravelCRM chal raha hai, aur **same pipeline** follow karta hai
+(`HOSTINGER_DEPLOYMENT.md`): `git push main` → GitHub Actions tests → Docker Hub image `:<git-sha>` → SSH → VPS par
+`deploy-hostinger.sh` → healthy → done. Host ka nginx HTTPS sambhalta hai; containers sirf `127.0.0.1` par sunte hain.
+
+**Abhi ke addresses** (SafeGate ka apna domain aane tak `mytripsafar.com` ke subdomains):
+
+| Kaam | URL |
+|---|---|
+| API | `https://safegate-api.mytripsafar.com/api/v1` |
+| Admin dashboard | `https://safegate-admin.mytripsafar.com` |
+| Landing page | `https://safegate.mytripsafar.com` |
+
+Apna domain lene ke baad §7 dekho.
 
 ```
-Internet ──443──▶ Caddy (auto HTTPS) ──▶ backend :8080 ──▶ PostgreSQL, Redis (internal network only)
-                         └────────────▶ admin dashboard + landing page (nginx :8080)
+Browser ──443──▶ host nginx (Let's Encrypt)
+                   ├─ api.<domain>                 → 127.0.0.1:8090 → safegate app ─┬─ postgres (internal network)
+                   └─ <domain>, www., admin.<domain> → 127.0.0.1:5180 → safegate-admin └─ redis    (internal network)
 ```
 
-| File | Purpose |
-| --- | --- |
-| `compose.prod.yaml` | The stack: caddy, backend, admin, postgres, redis |
-| `Caddyfile` | HTTPS for `SITE_DOMAIN`, `API_DOMAIN` and `ADMIN_DOMAIN`, security headers, real client IP |
-| `.env.prod.example` | Every setting and secret; copy to `/opt/safegate/.env` |
-| `setup-server.sh` | One-time: prepare a fresh VPS (Docker, firewall, swap, deploy user, `.env`, CI SSH key) |
-| `deploy.sh` | Pull an image version, back up, roll out, roll back if unhealthy (used by CI) |
-| `backup.sh` | Nightly `pg_dump` + uploads archive, 14-day retention |
-| `create-super-admin.sh` | One-time: create the first platform admin |
+## 1. Registry (HOSTINGER_DEPLOYMENT.md §2 me ye rows add karo)
 
-Images are built by GitHub Actions in each repo and published to GHCR:
-`ghcr.io/vetotech12345/mygateappbackend` and `ghcr.io/vetotech12345/safegatedashboard`.
+| Stack | Repo | Branch | Image name | Tag | VPS folder (`APP_DIR`) | Compose project | Host port | Domain |
+|---|---|---|---|---|---|---|---|---|
+| SafeGate backend | mygateappbackend | `main` | `safegate-backend` | `<sha>` + `latest` | `/opt/safegate-be` | `safegate` | `8090` | `safegate-api.mytripsafar.com` |
+| SafeGate dashboard | safegatedashboard | `main` | `safegate-admin` | `<sha>` + `latest` | `/opt/safegate-admin` | `safegate-admin` | `5180` | `safegate.mytripsafar.com`, `safegate-admin.mytripsafar.com` |
 
-## Quick start on a Hostinger KVM VPS
+Database: Postgres 17 + Redis 7 **SafeGate stack ke andar** (`internal` network, koi port bahar nahi, internet route bhi
+nahi). TravelCRM ke Postgres se bilkul alag. Secrets: `/opt/safegate-be/.env` (compose) aur `/etc/safegate/safegate.env` (app).
 
-After this, every push to `main` in `mygateappbackend` or `safegatedashboard` goes live by itself: CI runs the
-tests, builds the image, copies this folder to the server and rolls out the new version (rolling back a backend
-that does not become healthy).
+> Sirf `main` deploy hota hai. `master` branch par push **deploy nahi** karta — kaam `main` me merge karo.
 
-1. hPanel → VPS → choose the **Ubuntu 24.04** template (plain, no panel). KVM 2 (8 GB) is comfortable; KVM 1 works
-   for a pilot.
-2. Open the browser terminal (or `ssh root@<server-ip>`) and run, with your domain and email:
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/vetotech12345/mygateappbackend/main/deploy/setup-server.sh \
-     | bash -s -- yourdomain.com you@example.com
-   ```
-3. Do the three steps it prints: DNS A records (`@`, `www`, `api`, `admin`) in hPanel → Domains → DNS, the Twilio
-   SMS keys in `/opt/safegate/.env`, and the GitHub secrets and variables in **both** repos.
-4. GitHub → each repo → Actions → the latest run → **Re-run all jobs** (or push any commit).
-5. Create the first admin: `sudo -u deploy /opt/safegate/create-super-admin.sh 98XXXXXXXX "Your Name"`, then sign
-   in at `https://admin.yourdomain.com`.
+## 2. Files
 
-The sections below explain the same setup step by step.
+| File (repo) | VPS par | Kaam |
+|---|---|---|
+| `deploy/docker-compose.hostinger.yml` | `/opt/safegate-be/` | app + postgres + redis, bounded logs, loopback port |
+| `deploy/deploy-hostinger.sh` | `/opt/safegate-be/` | env validate → pull → **backup** → pin tag → up → health wait → **auto-rollback** |
+| `deploy/backup.sh` | `/opt/safegate-be/` | Docker Postgres se `pg_dump` + uploads; nightly cron + har deploy se pehle |
+| `deploy/create-super-admin.sh` | `/opt/safegate-be/` | pehla platform admin banata hai |
+| `deploy/setup-hostinger.sh` | ek baar, root | folders, generated passwords, env files, cron |
+| `deploy/setup-nginx.sh` + `deploy/nginx/*.conf` | ek baar, root | nginx vhosts + certbot (TravelCRM ko chhue bina) |
+| `deploy/hostinger.compose.env.example`, `deploy/safegate.env.example` | – | har setting ka matlab |
+| `safegatedashboard/deploy/*` | `/opt/safegate-admin/` | dashboard ka compose + deploy script |
 
-## 1. Server
+CI har deploy me compose file aur scripts copy karta hai. **`.env` aur secrets kabhi copy nahi hote** — wo VPS par hi rehte hain.
 
-- Ubuntu 24.04+, **2 vCPU / 4 GB RAM recommended** (2 GB works for one or two societies; lower `BACKEND_MEM_LIMIT` to `768m`).
-- DNS: `A` records for `<your-domain>`, `www.<your-domain>`, `api.<your-domain>` and `admin.<your-domain>`
-  pointing at the server.
-- Firewall: allow only 22, 80, 443.
+## 3. Pehli baar setup (order follow karo)
+
+VPS par Docker, compose v2, nginx, certbot aur deploy user (docker group me) pehle se hain (TravelCRM ke liye
+HOSTINGER_DEPLOYMENT.md §4). SafeGate ke liye kuch naya install nahi hota; firewall bhi nahi badalta.
+
+### 3.1 Folders aur secrets
+
+Laptop se script VPS par bhejo aur chalao (`<user>` = `HOSTINGER_USER`):
 
 ```bash
-sudo apt update && sudo apt install -y docker.io docker-compose-v2 ufw
-sudo ufw allow OpenSSH && sudo ufw allow 80 && sudo ufw allow 443 && sudo ufw allow 443/udp && sudo ufw enable
-sudo adduser --disabled-password deploy && sudo usermod -aG docker deploy
-sudo mkdir -p /opt/safegate/secrets && sudo chown -R deploy:deploy /opt/safegate
+scp mygateappbackend/deploy/setup-hostinger.sh <user>@<VPS_IP>:/tmp/
+ssh <user>@<VPS_IP>
+sudo bash /tmp/setup-hostinger.sh --user <user> \
+  --site  safegate.mytripsafar.com \
+  --api   safegate-api.mytripsafar.com \
+  --admin safegate-admin.mytripsafar.com
 ```
 
-## 2. Files and secrets
+Subdomain site ke liye `www.` apne aap band rehta hai (`SITE_WWW=false`). Apne bare domain par (`--site safegate.in`)
+`www.safegate.in` → `safegate.in` redirect apne aap ban jaata hai.
 
-Copy the contents of this `deploy/` folder to `/opt/safegate/`, then as `deploy`:
+Ye ports 8090/5180 free hain check karta hai, `/opt/safegate-be`, `/opt/safegate-admin`, `/etc/safegate` banata hai,
+Postgres/Redis passwords aur JWT secret generate karta hai, aur nightly backup cron lagata hai. Dobara chalao to
+purane passwords nahi badalte.
+
+Phir SMS (OTP login) keys bharo — prod profile mock SMS nahi chalata, aur deploy `CHANGE_ME` dekh ke refuse karega:
 
 ```bash
-cd /opt/safegate
-cp .env.prod.example .env && chmod 600 .env
-# fill in domains, ACME_EMAIL, and generate secrets:
-sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env
-sed -i "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$(openssl rand -hex 24)|" .env
-sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48)|" .env
-chmod +x deploy.sh backup.sh
+sudo nano /etc/safegate/safegate.env      # SMS_ACCOUNT_ID, SMS_API_KEY, SMS_SENDER_ID (Twilio)
 ```
 
-- **SMS (required)**: the prod profile refuses the mock provider. Fill `SMS_*` (Twilio today; an Indian DLT provider
-  such as MSG91 needs a small `SmsSender` implementation).
-- **Push**: `PUSH_PROVIDER=log` sends nothing. For real notifications put the Firebase service-account JSON at
-  `secrets/firebase-service-account.json` and set `PUSH_PROVIDER=firebase`.
-- GHCR packages may be private: the CI deploy logs the server in for each release. For a manual deploy run
-  `docker login ghcr.io -u <github-user>` with a token that has `read:packages`.
+Push notifications: Firebase service-account JSON ko `/opt/safegate-be/secrets/firebase-service-account.json` me
+rakho aur `PUSH_PROVIDER=firebase` karo. Tab tak `log` rehne do (app chalta hai, push nahi jaata).
 
-## 3. First start
+### 3.2 DNS
+
+hPanel → Domains → **mytripsafar.com** → DNS → 3 A records (TTL default), sab TravelCRM wale VPS ka IP:
+
+| Type | Name | Points to |
+|---|---|---|
+| A | `safegate` | `<VPS_IP>` |
+| A | `safegate-api` | `<VPS_IP>` |
+| A | `safegate-admin` | `<VPS_IP>` |
+
+Check: `dig +short safegate-api.mytripsafar.com` → VPS IP. TravelCRM ke maujooda records ko mat chhuna.
+
+### 3.3 nginx + HTTPS
 
 ```bash
-docker compose -f compose.prod.yaml up -d
-docker compose -f compose.prod.yaml ps          # all healthy within ~2 minutes
-curl -s https://api.<your-domain>/actuator/health
+cd /opt/safegate-be    # setup-nginx.sh aur nginx/ pehli CI deploy ke saath aate hain; usse pehle repo se scp karo
+sudo bash setup-nginx.sh --email you@example.com
 ```
 
-Flyway creates the schema on first start. There is **no demo data in production**. Create the first platform admin
-once, then sign in to `https://admin.<your-domain>` with that mobile number (OTP by SMS) and create societies there:
+Script: DNS check → pehle sirf port-80 vhost → `certbot --webroot` (`--cert-name safegate-api` / `safegate-web`,
+`--deploy-hook "systemctl reload nginx"`) → phir 443 wale vhost. Har step par `nginx -t`; fail hua to apni file
+hata deta hai aur reload nahi karta, isliye TravelCRM ki sites kabhi down nahi hoti.
+
+**Security note:** API vhost `X-Forwarded-For` ko `$remote_addr` se **overwrite** karta hai (append nahi). Backend
+pehli XFF value ko client IP maanta hai (OTP aur rate limits), isliye TravelCRM wala `$proxy_add_x_forwarded_for`
+yahan copy mat karna — warna koi bhi header bhej ke OTP limit bypass kar lega.
+
+### 3.4 GitHub (dono repos: mygateappbackend aur safegatedashboard)
+
+**Settings → Secrets and variables → Actions.** TravelCRM wale hi Docker Hub account aur SSH key reuse kar sakte ho.
+
+| Secret | Value |
+|---|---|
+| `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | Docker Hub (token: Read & Write) |
+| `HOSTINGER_HOST`, `HOSTINGER_USER` | VPS IP, SSH user (secret ya variable) |
+| `HOSTINGER_SSH_KEY` | deploy private key |
+| `HOSTINGER_KNOWN_HOSTS` | `ssh-keyscan -p 22 <VPS_IP>` ka output — **zaroori**, keyscan fallback nahi hai |
+| `HOSTINGER_PORT` | optional, default 22 |
+
+| Variable | Repo | Value |
+|---|---|---|
+| `DEPLOY_ENABLED` | dono | `true` (tab tak image/deploy jobs skip rehte hain) |
+| `API_BASE_URL` | dashboard | `https://safegate-api.mytripsafar.com/api/v1` — build-time, bina iske build fail |
+| `SAFEGATE_BE_APP_DIR` / `SAFEGATE_ADMIN_APP_DIR` | optional | default `/opt/safegate-be` / `/opt/safegate-admin` |
+
+**Settings → Environments → `production`** banao; "Required reviewers" lagao to har prod deploy approval maangega.
+
+Docker Hub par `safegate-backend` aur `safegate-admin` repos **private** rakho.
+
+### 3.5 Pehla deploy
+
+Pehle backend, phir dashboard: Actions → "Backend CI/CD" → Run workflow (branch `main`), phir "Dashboard CI/CD".
+Phir pehla admin:
 
 ```bash
-./create-super-admin.sh 98XXXXXXXX "Your Name"
+/opt/safegate-be/create-super-admin.sh 98XXXXXXXX "Your Name"
 ```
 
-### Landing page
+`https://safegate-admin.mytripsafar.com` kholo aur us number se OTP login karo.
 
-The landing page is part of the dashboard app (`safegatedashboard/src/features/landing`). Signed-out visitors see it
-at `https://<your-domain>/` and at `https://admin.<your-domain>/`; "Sign in" opens the dashboard login, and signed-in
-admins go straight to their dashboard. It ships with every dashboard deploy. Before going live, edit
-`LandingPage.tsx`: the prices, `CONTACT_EMAIL` (a placeholder) and the FAQ promises. The demo form does not send
-anything yet; it shows the details for the visitor to email.
+## 4. Pipeline kya karta hai
 
-## 4. Backups
+**Backend** (`.github/workflows/ci.yml`): `test` (unit + Testcontainers integration) → `api-security` (cross-society
+attack, 1 bhi leak = fail) → `image` (Docker Hub `:<sha>` + `:latest`) → `deploy`.
+**Dashboard**: typecheck, lint, unit, build → Playwright → image (bundle me sahi API URL check) → deploy.
+PR par sirf checks chalte hain. Main ka deploy beech me cancel nahi hota (concurrency).
+
+`deploy-hostinger.sh` (VPS par):
+
+1. `.env` / app env format check (`KEY=value`, no `export`), `CHANGE_ME` / `example.com` / chhote passwords → **refuse**.
+2. `docker login` → `docker pull <image>:<sha>`.
+3. **Backup** (`backup.sh`) — kyunki naya version Flyway migration chala sakta hai.
+4. Tag `.env` me pin (`SAFEGATE_IMAGE=…:<sha>`) — reboot ke baad bhi wahi version.
+5. `up -d --remove-orphans` → har 5 s health (backend 6 min tak, dashboard 2.5 min).
+6. Healthy → dangling images prune (`-a` nahi, taaki TravelCRM ki rollback images bachi rahein).
+   Unhealthy → last 120 log lines, **purane SHA par auto-rollback**, pipeline red.
+
+## 5. Roz ke kaam
 
 ```bash
-crontab -e
-15 2 * * * /opt/safegate/backup.sh >> /opt/safegate/backups/backup.log 2>&1
+cd /opt/safegate-be
+dc() { docker compose -p safegate --env-file .env -f docker-compose.hostinger.yml "$@"; }
+dc ps
+dc logs -f --tail=200 app
+curl -fsS http://127.0.0.1:8090/actuator/health/readiness
+curl -fsS http://127.0.0.1:5180/healthz
+
+# Manual rollback / kisi bhi SHA par deploy
+SAFEGATE_IMAGE=docker.io/<user>/safegate-backend:<purana-sha> ./deploy-hostinger.sh
+cd /opt/safegate-admin && SAFEGATE_ADMIN_IMAGE=docker.io/<user>/safegate-admin:<purana-sha> ./deploy-hostinger.sh
+
+# Backup / restore
+./backup.sh            # backups/ me db-*.dump + uploads-*.tar.gz, 14 din
+# restore ke steps backup.sh ke end me likhe hain
 ```
 
-Copy `/opt/safegate/backups` off the server (rclone to S3/B2/Google Drive). Restore steps are at the bottom of
-`backup.sh`. `deploy.sh` also takes a backup before every backend rollout, because a rollback cannot undo a migration —
-keep migrations backward compatible (add columns, don't rename/drop in the same release).
+> Rollback me DB migrations **wapas nahi hoti**. Purana image naye schema par chalega ya nahi, pehle check karo;
+> zaroorat ho to deploy se pehle wala dump restore karo. Backups ko VPS se bahar bhi copy karo (rclone/rsync).
 
-## 5. Continuous deployment (GitHub Actions)
+## 6. Flutter app
 
-Each repo has `.github/workflows/ci.yml`. Pull requests run the checks only; pushes to `main` also build and push
-an image, and deploy when enabled.
+Release build me API URL andar chala jaata hai: `--dart-define=API_BASE_URL=https://safegate-api.mytripsafar.com/api/v1`
+(flutter repo ka CI variable `API_BASE_URL`). Testing ke liye theek hai, lekin **Play Store release se pehle apna
+domain le lo**: baad me URL badla to purane installs backend se connect nahi kar paayenge.
 
-| Repo | Settings → Secrets and variables → Actions |
-| --- | --- |
-| all three | Variable `DEPLOY_ENABLED=true` (backend, dashboard) to turn on deploys |
-| backend, dashboard | Secrets `DEPLOY_HOST`, `DEPLOY_USER` (`deploy`), `DEPLOY_SSH_KEY` (private key whose public half is in `~deploy/.ssh/authorized_keys`), `DEPLOY_KNOWN_HOSTS` (output of `ssh-keyscan <host>`) |
-| dashboard | Variable `API_BASE_URL=https://api.<your-domain>/api/v1` (baked into the bundle) |
-| mobile | Variable `API_BASE_URL=https://api.<your-domain>`; secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, optional `GOOGLE_SERVICES_JSON` |
+## 7. Apna domain lene ke baad
 
-Create a GitHub **environment** named `production` with required reviewers if you want to approve each deploy.
+1. DNS me naye A records (bare domain par `@`, `www`, `api`, `admin`).
+2. `/opt/safegate-be/.env` me `API_DOMAIN`, `ADMIN_DOMAIN`, `SITE_DOMAIN` badlo, bare domain ho to `SITE_WWW=true`;
+   `/opt/safegate-admin/.env` me `API_ORIGIN=https://<naya api domain>`.
+3. `sudo bash /opt/safegate-be/setup-nginx.sh` — naye certificates aur vhosts (purane subdomain vhost isi file me replace ho jaate hain).
+4. GitHub: dashboard ka `API_BASE_URL` badlo → dono repos me Run workflow (backend naye CORS ke liye, dashboard naye bundle ke liye).
+5. Flutter ka `API_BASE_URL` badal ke naya release.
 
-The backend pipeline also starts the app with demo data and runs `scripts/security/tenant_attack.py`: a release is
-blocked if any cross-society request succeeds.
+Database, uploads aur users waise hi rehte hain.
 
-Manual deploy or rollback to a specific version:
+## 8. Troubleshooting
 
-```bash
-/opt/safegate/deploy.sh backend ghcr.io/vetotech12345/mygateappbackend:<commit-sha>
-/opt/safegate/deploy.sh admin   ghcr.io/vetotech12345/safegatedashboard:<commit-sha>
-```
-
-## 6. Operating
-
-```bash
-docker compose -f compose.prod.yaml logs -f backend          # structured JSON logs
-docker compose -f compose.prod.yaml exec postgres psql -U safegate safegate
-docker compose -f compose.prod.yaml pull && docker compose -f compose.prod.yaml up -d   # update Caddy/Postgres/Redis images
-```
-
-Before going live, check: SMS sends a real OTP, push arrives on a real phone, HTTPS grades A on ssllabs.com,
-a backup restores into a scratch database, and the Android `applicationId` is no longer `com.example.mygateapp`.
+| Symptom | Wajah / fix |
+|---|---|
+| `… must be set to a real production value` | `/etc/safegate/safegate.env` ya `.env` me `CHANGE_ME` bacha hai (aksar SMS keys) |
+| `Cannot read /etc/safegate/safegate.env` | file `root:<user>` aur `chmod 640` honi chahiye; user `docker` group me ho |
+| `.env missing on the VPS` (CI) | `setup-hostinger.sh` nahi chala |
+| `Port 8090 is already used` | koi aur service us port par; `.env` me `HOST_BIND_PORT` badlo aur vhost dobara render karo (`setup-nginx.sh`) |
+| Backend unhealthy, log me `SMS provider` | prod profile mock/none SMS nahi chalata — Twilio keys bharo |
+| Site par 502 | container down: `dc ps`, `curl 127.0.0.1:8090/actuator/health` |
+| Login par CORS error | `.env` me `ADMIN_DOMAIN` / `SITE_DOMAIN` galat; backend dobara deploy karo |
+| Dashboard galat API par | `API_BASE_URL` build-time hai → variable badal ke dashboard **rebuild** (Run workflow) |
+| Browser console me CSP block | `/opt/safegate-admin/.env` ka `API_ORIGIN` image ke `API_BASE_URL` se match nahi karta |
