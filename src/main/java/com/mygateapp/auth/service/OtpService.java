@@ -7,7 +7,10 @@ import com.mygateapp.config.AppProperties;
 import com.mygateapp.exception.ApiException;
 import com.mygateapp.exception.ErrorCode;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -35,6 +38,7 @@ public class OtpService {
     private final SmsSender smsSender;
     private final AppProperties.Otp config;
     private final byte[] hashKey;
+    private final Set<String> testSubjects;
 
     public OtpService(StringRedisTemplate redis, RateLimiter rateLimiter, SmsSender smsSender, AppProperties properties) {
         this.redis = redis;
@@ -42,6 +46,24 @@ public class OtpService {
         this.smsSender = smsSender;
         this.config = properties.otp();
         this.hashKey = Hashing.deriveKey(properties.jwt().secret(), "otp");
+        this.testSubjects = StringUtils.hasText(config.testCode()) ? testSubjects(config.testNumbers()) : Set.of();
+    }
+
+    /** "9876543210" -> "+919876543210"; "+447700900123" stays. Blank entries are ignored. */
+    static Set<String> testSubjects(List<String> numbers) {
+        if (numbers == null) {
+            return Set.of();
+        }
+        return numbers.stream()
+                .map(n -> n.replaceAll("[\\s-]", ""))
+                .filter(StringUtils::hasText)
+                .map(n -> n.startsWith("+") ? n : "+91" + n)
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /** True for the configured demo/review numbers: fixed code, no SMS. */
+    boolean isTestNumber(String countryCode, String mobile) {
+        return testSubjects.contains(countryCode + mobile);
     }
 
     /** Rate limits that apply before we look the user up (also slows down number enumeration). */
@@ -69,7 +91,9 @@ public class OtpService {
 
     public Challenge issue(String countryCode, String mobile) {
         String subject = subject(countryCode, mobile);
-        String code = StringUtils.hasText(config.fixedCode()) ? config.fixedCode() : Hashing.randomDigits(config.length());
+        boolean testNumber = isTestNumber(countryCode, mobile);
+        String code = testNumber ? config.testCode()
+                : StringUtils.hasText(config.fixedCode()) ? config.fixedCode() : Hashing.randomDigits(config.length());
         String requestId = UUID.randomUUID().toString();
         String requestKey = "otp:req:" + requestId;
         try {
@@ -84,6 +108,9 @@ public class OtpService {
             }
         } catch (DataAccessException e) {
             throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
+        if (testNumber) {
+            return new Challenge(requestId, config.resendCooldown().toSeconds(), config.ttl().toSeconds());
         }
         try {
             smsSender.sendOtp(countryCode, mobile, code, config.ttl().toMinutes());

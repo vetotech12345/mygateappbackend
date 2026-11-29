@@ -36,7 +36,8 @@ public record AppProperties(
 
     /**
      * OTP rules. {@code fixedCode} makes every OTP equal to a known value; it is only allowed with the mock SMS
-     * provider outside production (enforced by {@link ProductionSafetyCheck}).
+     * provider outside production (enforced by {@link ProductionSafetyCheck}). {@code testNumbers} (OTP_TEST_NUMBERS) get
+     * {@code testCode} (OTP_TEST_CODE) instead of a random code and no SMS: review/demo logins, allowed in production.
      */
     public record Otp(
             @Min(4) int length,
@@ -45,7 +46,9 @@ public record AppProperties(
             @NotNull Duration resendCooldown,
             @Min(1) int maxRequestsPerMobilePerHour,
             @Min(1) int maxRequestsPerIpPerHour,
-            String fixedCode) {
+            String fixedCode,
+            List<String> testNumbers,
+            String testCode) {
     }
 
     /** SMS delivery: {@code mock} (dev/test only) or {@code twilio}. */

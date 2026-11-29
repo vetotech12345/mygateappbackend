@@ -192,10 +192,12 @@ jobs:
           SMS_API_KEY: ${{ secrets.SAFEGATE_SMS_API_KEY }}
           SMS_SENDER_ID: ${{ secrets.SAFEGATE_SMS_SENDER_ID }}
           FIREBASE_JSON_B64: ${{ secrets.SAFEGATE_FIREBASE_JSON_B64 }}
+          OTP_TEST_NUMBERS: ${{ secrets.SAFEGATE_OTP_TEST_NUMBERS }}
+          OTP_TEST_CODE: ${{ secrets.SAFEGATE_OTP_TEST_CODE }}
         # Secrets travel on stdin (never on the remote command line, where other users could see them in ps).
         run: |
           {
-            for k in API_DOMAIN ADMIN_DOMAIN SITE_DOMAIN ACME_EMAIL SMS_PROVIDER SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID; do
+            for k in API_DOMAIN ADMIN_DOMAIN SITE_DOMAIN ACME_EMAIL SMS_PROVIDER SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID OTP_TEST_NUMBERS OTP_TEST_CODE; do
               printf '%s=%s\n' "$k" "$(printf '%s' "${!k}" | tr -d '\r\n')"
             done
             printf 'FIREBASE_JSON_B64=%s\n' "$(printf '%s' "$FIREBASE_JSON_B64" | tr -d '\r\n ')"

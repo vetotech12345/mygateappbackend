@@ -86,6 +86,9 @@ app:
     max-requests-per-mobile-per-hour: 5
     max-requests-per-ip-per-hour: 30
     fixed-code: ${OTP_FIXED_CODE:}
+    # Demo/review numbers that always get OTP_TEST_CODE and no SMS. Comma-separated; 10 digits = +91, or +<cc><number>.
+    test-numbers: ${OTP_TEST_NUMBERS:}
+    test-code: ${OTP_TEST_CODE:}
   sms:
     provider: ${SMS_PROVIDER:none}      # none | mock (dev/test only) | twilio
     account-id: ${SMS_ACCOUNT_ID:}

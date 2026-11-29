@@ -33,6 +33,7 @@ public class ProductionSafetyCheck implements InitializingBean {
         if (properties.jwt().secret().getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
             throw new IllegalStateException("app.jwt.secret (JWT_SECRET) must be at least " + MIN_SECRET_BYTES + " bytes long");
         }
+        checkTestNumbers(properties.otp());
         boolean production = Arrays.asList(environment.getActiveProfiles()).contains("prod");
         if (!production) {
             if (StringUtils.hasText(properties.otp().fixedCode())) {
@@ -53,5 +54,37 @@ public class ProductionSafetyCheck implements InitializingBean {
         if (origins != null && origins.stream().anyMatch(o -> o.contains("*"))) {
             throw new IllegalStateException("Wildcard CORS origins are not allowed with the prod profile");
         }
+    }
+
+    private static final int MAX_TEST_NUMBERS = 10;
+
+    /** Demo numbers log in with a known code, so keep the list short and well-formed, and say so at every start. */
+    private static void checkTestNumbers(AppProperties.Otp otp) {
+        List<String> numbers = otp.testNumbers() == null ? List.of()
+                : otp.testNumbers().stream().map(n -> n.replaceAll("[\\s-]", "")).filter(StringUtils::hasText).toList();
+        boolean hasCode = StringUtils.hasText(otp.testCode());
+        if (numbers.isEmpty() && !hasCode) {
+            return;
+        }
+        if (numbers.isEmpty() || !hasCode) {
+            throw new IllegalStateException("Set both OTP_TEST_NUMBERS and OTP_TEST_CODE, or neither");
+        }
+        if (!otp.testCode().matches("\\d{" + otp.length() + "}")) {
+            throw new IllegalStateException("OTP_TEST_CODE must be exactly " + otp.length() + " digits");
+        }
+        if (numbers.size() > MAX_TEST_NUMBERS) {
+            throw new IllegalStateException("OTP_TEST_NUMBERS allows at most " + MAX_TEST_NUMBERS + " numbers");
+        }
+        for (String n : numbers) {
+            if (!n.matches("(\\+\\d{1,4})?\\d{6,15}")) {
+                throw new IllegalStateException("OTP_TEST_NUMBERS entry is not a phone number: " + mask(n));
+            }
+        }
+        log.warn("Fixed-OTP test numbers are enabled ({}): anyone who knows one of these numbers can sign in as it. "
+                + "Remove OTP_TEST_NUMBERS once real SMS works.", numbers.stream().map(ProductionSafetyCheck::mask).toList());
+    }
+
+    private static String mask(String n) {
+        return n.length() <= 4 ? "****" : "*".repeat(n.length() - 4) + n.substring(n.length() - 4);
     }
 }
