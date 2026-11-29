@@ -18,6 +18,13 @@ class TwilioErrorTest {
     }
 
     @Test
+    void keepsSixDigitErrorCodesReadable() {
+        String body = "{\"code\": 632006, \"message\": \"Invalid template name. Trial accounts can only use predefined SMS templates.\"}";
+        assertThat(SmsProviders.TwilioSmsSender.twilioError(body))
+                .isEqualTo("code 632006: Invalid template name. Trial accounts can only use predefined SMS templates.");
+    }
+
+    @Test
     void handlesEscapedQuotesAndMissingFields() {
         assertThat(SmsProviders.TwilioSmsSender.twilioError("{\"code\":21211,\"message\":\"Invalid \\\"To\\\" number\"}"))
                 .isEqualTo("code 21211: Invalid \\\"To\\\" number");

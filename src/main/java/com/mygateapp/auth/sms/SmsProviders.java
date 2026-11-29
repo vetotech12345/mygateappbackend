@@ -133,12 +133,12 @@ public class SmsProviders {
             }
             Matcher code = TWILIO_CODE.matcher(body);
             Matcher message = TWILIO_MESSAGE.matcher(body);
-            String text = (code.find() ? "code " + code.group(1) : "no code")
-                    + (message.find() ? ": " + message.group(1) : "");
-            text = PHONE_DIGITS.matcher(text).replaceAll(m -> {
+            // Only the message can contain a phone number; Twilio's error code (5-6 digits) must stay readable.
+            String detail = message.find() ? PHONE_DIGITS.matcher(message.group(1)).replaceAll(m -> {
                 String d = m.group();
                 return Matcher.quoteReplacement("*".repeat(Math.max(0, d.length() - 4)) + d.substring(d.length() - 4));
-            });
+            }) : null;
+            String text = (code.find() ? "code " + code.group(1) : "no code") + (detail != null ? ": " + detail : "");
             return text.length() > 300 ? text.substring(0, 300) : text;
         }
 
