@@ -92,8 +92,6 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     needs: [test, api-security]
     runs-on: ubuntu-latest
-    outputs:
-      image: ${{ steps.image.outputs.image_uri }}
     steps:
       - uses: actions/checkout@v5
       - name: Set image tags
@@ -204,12 +202,13 @@ jobs:
           } | ssh vps "cd '$HOSTINGER_APP_DIR' && ADMIN_DIR='$ADMIN_APP_DIR' ./bootstrap-hostinger.sh"
       - name: Run remote deployment
         env:
-          IMAGE: ${{ needs.image.outputs.image }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           u="$(printf '%s' "$DOCKERHUB_USERNAME" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
           t="$(printf '%s' "$DOCKERHUB_TOKEN" | tr -d '\r\n')"
+          # Rebuilt here: GitHub drops job outputs that contain a secret (the username), so it cannot come from "needs".
+          IMAGE="docker.io/$u/${IMAGE_NAME}:${GITHUB_SHA}"
           # Credentials go through stdin into a 0600 file that the remote script deletes, never onto a command line.
           printf '%s\n%s\n' "$u" "$t" | ssh vps "umask 077 && cat > '$HOSTINGER_APP_DIR/.dockerhub.ci'"
           ssh vps "APP_DIR=$(printf '%q' "$HOSTINGER_APP_DIR") SAFEGATE_IMAGE=$(printf '%q' "$IMAGE") bash -s" <<'REMOTE'
