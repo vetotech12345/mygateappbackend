@@ -6,6 +6,8 @@ import com.mygateapp.exception.ApiException;
 import com.mygateapp.exception.ErrorCode;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
@@ -15,6 +17,7 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestClientException;
 
 /** Chooses the SMS provider from {@code app.sms.provider} (SMS_PROVIDER). */
@@ -108,10 +111,35 @@ public class SmsProviders {
                         .body(form)
                         .retrieve()
                         .toBodilessEntity();
+            } catch (RestClientResponseException e) {
+                // Twilio answers errors with {"code": 21608, "message": "...", "more_info": "..."}; the code says why.
+                log.error("SMS delivery via Twilio failed for {}: HTTP {} {}", MobileNumbers.mask(mobile),
+                        e.getStatusCode().value(), twilioError(e.getResponseBodyAsString()));
+                throw new ApiException(ErrorCode.OTP_DELIVERY_FAILED);
             } catch (RestClientException e) {
                 log.error("SMS delivery via Twilio failed for {}: {}", MobileNumbers.mask(mobile), e.getClass().getSimpleName());
                 throw new ApiException(ErrorCode.OTP_DELIVERY_FAILED);
             }
+        }
+
+        private static final Pattern TWILIO_CODE = Pattern.compile("\"code\"\\s*:\\s*(\\d+)");
+        private static final Pattern TWILIO_MESSAGE = Pattern.compile("\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+        private static final Pattern PHONE_DIGITS = Pattern.compile("\\+?\\d{6,}");
+
+        /** "code 21608: The number +91******2388 is unverified..." with every long digit run masked. */
+        static String twilioError(String body) {
+            if (body == null || body.isBlank()) {
+                return "(empty response)";
+            }
+            Matcher code = TWILIO_CODE.matcher(body);
+            Matcher message = TWILIO_MESSAGE.matcher(body);
+            String text = (code.find() ? "code " + code.group(1) : "no code")
+                    + (message.find() ? ": " + message.group(1) : "");
+            text = PHONE_DIGITS.matcher(text).replaceAll(m -> {
+                String d = m.group();
+                return Matcher.quoteReplacement("*".repeat(Math.max(0, d.length() - 4)) + d.substring(d.length() - 4));
+            });
+            return text.length() > 300 ? text.substring(0, 300) : text;
         }
 
         @Override
