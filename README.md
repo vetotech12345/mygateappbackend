@@ -1,4 +1,4 @@
-# MyGateApp Backend (Phase 1)
+# MyGateApp Backend (Phase 1 )
 
 Spring Boot backend for **MyGateApp**: one REST API for the Flutter app (residents and security guards) and the
 React society-admin dashboard. Multi-society, PostgreSQL, Redis, JWT + refresh tokens, Firebase push.
