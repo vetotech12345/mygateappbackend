@@ -37,9 +37,9 @@ class ApplicationStartupIT extends IntegrationTest {
     @Test
     void historyTablesAreImmutable() {
         // V4/V6/V7: visitor, delivery, complaint history and audit log; V9: parking movements, payment events, receipts;
-        // V10: gate pass, kid exit pass and emergency alert history.
+        // V10: gate pass, kid exit pass and emergency alert history; V11: maintenance bill payments.
         assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'trg_%_immutable'", Integer.class)).isEqualTo(10);
+                "SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'trg_%_immutable'", Integer.class)).isEqualTo(11);
     }
 
     @Test

@@ -216,7 +216,20 @@ public enum ErrorCode {
     ALERT_NOT_FOUND(HttpStatus.NOT_FOUND, "This emergency alert does not exist."),
     ALERT_ALREADY_OPEN(HttpStatus.CONFLICT, "Your flat already has an open emergency alert. Security has been told."),
     ALERT_ALREADY_TAKEN(HttpStatus.CONFLICT, "Another guard has already taken this alert."),
-    ALERT_CLOSED(HttpStatus.CONFLICT, "This emergency alert is already closed.");
+    ALERT_CLOSED(HttpStatus.CONFLICT, "This emergency alert is already closed."),
+
+    // Amenities and maintenance bills (V11)
+    AMENITY_NOT_FOUND(HttpStatus.NOT_FOUND, "This amenity is no longer listed."),
+    AMENITY_NAME_TAKEN(HttpStatus.CONFLICT, "An amenity with this name already exists."),
+    AMENITY_CLOSED(HttpStatus.CONFLICT, "This amenity is closed for bookings right now."),
+    AMENITY_SLOT_TAKEN(HttpStatus.CONFLICT, "Someone just booked this slot. Pick another one."),
+    AMENITY_BOOKING_LIMIT(HttpStatus.CONFLICT, "Your flat already has 2 upcoming bookings for this amenity."),
+    AMENITY_BOOKING_NOT_FOUND(HttpStatus.NOT_FOUND, "This booking does not exist."),
+    AMENITY_BOOKING_NOT_CANCELLABLE(HttpStatus.CONFLICT, "This booking can no longer be cancelled."),
+    AMENITY_BOOKING_NOT_PENDING(HttpStatus.CONFLICT, "This booking has already been handled."),
+    BILL_NOT_FOUND(HttpStatus.NOT_FOUND, "This bill does not exist."),
+    BILL_ALREADY_ISSUED(HttpStatus.CONFLICT, "A bill for this month has already been issued to the flat."),
+    BILL_SETTLED(HttpStatus.CONFLICT, "This bill is already paid or waived.");
 
     private final HttpStatus status;
     private final String defaultMessage;

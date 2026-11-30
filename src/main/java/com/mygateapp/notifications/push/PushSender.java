@@ -5,7 +5,12 @@ import java.util.Map;
 /** Delivers one push message to one device. Implementations must never log full tokens or message secrets. */
 public interface PushSender {
 
-    record PushMessage(String title, String body, Map<String, String> data, boolean highPriority) {
+    /**
+     * @param androidChannelId Android notification channel created by the app, or {@code null} for the app's default
+     *                         channel. SOS pushes use {@code emergency_alerts}, which rings like an alarm.
+     */
+    record PushMessage(String title, String body, Map<String, String> data, boolean highPriority,
+                       String androidChannelId) {
     }
 
     enum Outcome { DELIVERED, INVALID_TOKEN, RETRYABLE_FAILURE, PERMANENT_FAILURE }

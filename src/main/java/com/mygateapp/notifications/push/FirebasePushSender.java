@@ -4,6 +4,7 @@ import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
 import com.google.firebase.messaging.AndroidConfig;
+import com.google.firebase.messaging.AndroidNotification;
 import com.google.firebase.messaging.ApnsConfig;
 import com.google.firebase.messaging.Aps;
 import com.google.firebase.messaging.FirebaseMessaging;
@@ -48,23 +49,30 @@ public class FirebasePushSender implements PushSender {
         }
     }
 
-    @Override
-    public Result send(String deviceToken, PushMessage message) {
-        Message fcmMessage = Message.builder()
+    static Message toFcmMessage(String deviceToken, PushMessage message) {
+        AndroidConfig.Builder android = AndroidConfig.builder()
+                .setPriority(message.highPriority() ? AndroidConfig.Priority.HIGH : AndroidConfig.Priority.NORMAL);
+        if (message.androidChannelId() != null) {
+            android.setNotification(AndroidNotification.builder().setChannelId(message.androidChannelId()).build());
+        }
+        return Message.builder()
                 .setToken(deviceToken)
                 .setNotification(com.google.firebase.messaging.Notification.builder()
                         .setTitle(message.title())
                         .setBody(message.body())
                         .build())
                 .putAllData(message.data())
-                .setAndroidConfig(AndroidConfig.builder()
-                        .setPriority(message.highPriority() ? AndroidConfig.Priority.HIGH : AndroidConfig.Priority.NORMAL)
-                        .build())
+                .setAndroidConfig(android.build())
                 .setApnsConfig(ApnsConfig.builder()
                         .putHeader("apns-priority", message.highPriority() ? "10" : "5")
                         .setAps(Aps.builder().setSound("default").build())
                         .build())
                 .build();
+    }
+
+    @Override
+    public Result send(String deviceToken, PushMessage message) {
+        Message fcmMessage = toFcmMessage(deviceToken, message);
         try {
             messaging.send(fcmMessage);
             return Result.delivered();

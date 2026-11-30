@@ -405,3 +405,31 @@ Notification types added: `EMERGENCY_ALERT`, `EMERGENCY_ALERT_UPDATE`, `KID_EXIT
 Not done (needs a decision or Flutter work): SMS/call to family members without app access during an SOS;
 a committee/contacts admin API; Flutter `OccupancyType` has no `FAMILY`, so a family member with app access is shown
 as "Owner" on the Society screen.
+
+SOS pushes (`EMERGENCY_ALERT` only, not its updates) carry `android.notification.channel_id = "emergency_alerts"`,
+the alarm channel the app creates in `MainActivity`. Every other push uses the app's default channel (`gate_updates`).
+
+## 13. Amenity booking and maintenance bills (V11, added 2026-11-30)
+
+Built to the Flutter contract in `mygateapp/docs/AMENITY_BILLING_API.md`. Migration
+`V11__amenities_and_maintenance_bills.sql`; tests `AmenityBookingIT`, `MaintenanceBillIT`. The app hides both features in
+live builds until it is built with `--dart-define=AMENITY_API=true` / `--dart-define=BILLING_API=true`.
+
+| Flutter feature | Endpoints | Who | Notes |
+| --- | --- | --- | --- |
+| Amenities | `GET /amenities`, `GET /amenities/{id}`, `GET /amenities/{id}/slots?date=` | residents, society office | Open amenities first. Slots run from `opensAt` every `slotMinutes` until `closesAt` (society time zone). `available` is false when held, started, beyond `maxAdvanceDays` or the amenity is closed; `bookedByMe` = one of the caller's flats holds it. |
+| Amenity bookings | `GET /amenity-bookings?scope=UPCOMING\|PAST`, `GET /amenity-bookings/{id}`, `POST /amenity-bookings`, `POST /amenity-bookings/{id}/cancel` | residents (own flats); office sees all | `PENDING` when the amenity needs approval, else `CONFIRMED`; a confirmed booking that is over reads `COMPLETED`. Field errors 400 (`startsAt`, `guests`, `note`, all at once); 409 `AMENITY_CLOSED`, `AMENITY_SLOT_TAKEN`, `AMENITY_BOOKING_LIMIT` (2 upcoming per flat per amenity); cancel until `cancelCutoffMinutes` before start, else 409. Fee and cutoff are copied at booking time. |
+| Maintenance bills | `GET /maintenance-bills/summary`, `GET /maintenance-bills?scope=DUE\|PAID`, `GET /maintenance-bills/{id}` | residents (own flats, read-only); office sees all | `overdueCount` = unsettled bills whose `dueDate` has passed; `nextDueDate` = earliest due date of the unsettled bills not yet overdue. |
+
+Society office endpoints (admin panel, not called by the app): `POST /amenities`, `PUT /amenities/{id}` (opening hours,
+slot length, fee, rules, `active`), `POST /amenity-bookings/{id}/approve`, `POST /amenity-bookings/{id}/reject`
+(`{reason}`), `POST /maintenance-bills` (`{flatId, period: first day of month, dueDate, lines: [{label, amount}], note}`;
+one bill per flat per month, number `{societyCode}/{yyyy-MM}/{flat}`), `POST /maintenance-bills/{id}/payments`
+(`{amount, method, reference?, paidAt?}`, up to the balance), `POST /maintenance-bills/{id}/waive` (`{note?}`).
+Permissions: `AMENITY_BOOK`, `BILL_VIEW_OWN` (residents); `AMENITY_MANAGE`, `BILLING_MANAGE` (society and super admins).
+
+Notification types added: `AMENITY_BOOKING` (office confirmed or rejected a booking) and `MAINTENANCE_BILL` (bill
+issued). The app shows them as general notifications until its `NotificationType` enum knows them.
+
+Not done: the "3 days before the due date" bill reminder push, blocking amenity dates/slots by the office (no `blocked`
+reason yet besides `active=false`), bulk bill generation and the defaulters report (admin dashboard work).

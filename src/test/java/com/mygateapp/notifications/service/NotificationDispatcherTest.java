@@ -128,5 +128,14 @@ class NotificationDispatcherTest {
                 .containsEntry("referenceType", "VISITOR")
                 .containsKey("notificationId");
         assertThat(message.highPriority()).isTrue();
+        assertThat(message.androidChannelId()).as("app's default channel").isNull();
+    }
+
+    @Test
+    void onlyANewSosUsesTheEmergencyChannel() {
+        notification.setType(NotificationType.EMERGENCY_ALERT);
+        assertThat(NotificationDispatcher.toMessage(notification).androidChannelId()).isEqualTo("emergency_alerts");
+        notification.setType(NotificationType.EMERGENCY_ALERT_UPDATE);
+        assertThat(NotificationDispatcher.toMessage(notification).androidChannelId()).isNull();
     }
 }
