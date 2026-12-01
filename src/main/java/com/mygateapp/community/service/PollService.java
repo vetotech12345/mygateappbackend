@@ -117,7 +117,8 @@ public class PollService {
         poll.setCreatedBy(creator);
         poll.setClosesAt(request.closesAt());
         options.forEach(poll::addOption);
-        polls.save(poll);
+        // Flushed so the insert sets createdAt before the response is built; the app requires it.
+        polls.saveAndFlush(poll);
         notifications.notifyUsers(residents.activeUserIdsExcept(societyId, creator.getId()), societyId, NotificationType.POLL,
                 "New poll: " + question, creator.displayName() + " asked the society. Tap to vote.",
                 Notification.ReferenceType.POLL, poll.getId());

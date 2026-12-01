@@ -24,7 +24,11 @@ public enum NotificationType {
     /** A resident started a society poll. */
     POLL(false),
     /** A society event was announced or cancelled. */
-    EVENT(false);
+    EVENT(false),
+    /** The society office confirmed or rejected an amenity booking. */
+    AMENITY_BOOKING(false),
+    /** A maintenance bill was issued to the flat. */
+    MAINTENANCE_BILL(false);
 
     /** Mandatory types are always pushed: gate entry and safety depend on them. */
     private final boolean mandatory;

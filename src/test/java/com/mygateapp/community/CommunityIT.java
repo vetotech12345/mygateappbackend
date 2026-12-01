@@ -50,6 +50,8 @@ class CommunityIT extends IntegrationTest {
         assertThat(poll.get("options")).hasSize(3);
         assertThat(poll.get("createdBy").get("name").asString()).isEqualTo("Aarav Mehta");
         assertThat(poll.get("myOptionId").isNull()).isTrue();
+        // The app's PollDto requires createdAt in the create response.
+        assertThat(poll.get("createdAt").isNull()).isFalse();
         assertThat(notificationTypes(world.resident102Token())).contains("POLL");
 
         String yes = poll.get("options").get(0).get("id").asString();

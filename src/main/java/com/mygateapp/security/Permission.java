@@ -65,5 +65,10 @@ public enum Permission {
     GATE_PASS_CREATE,
     KID_PASS_CREATE,
     EMERGENCY_RAISE,
-    EMERGENCY_RESPOND
+    EMERGENCY_RESPOND,
+    // Amenities and maintenance bills (V11)
+    AMENITY_BOOK,
+    AMENITY_MANAGE,
+    BILL_VIEW_OWN,
+    BILLING_MANAGE
 }

@@ -4,6 +4,7 @@ import com.mygateapp.config.AppProperties;
 import com.mygateapp.notifications.entity.Notification;
 import com.mygateapp.notifications.entity.NotificationOutbox;
 import com.mygateapp.notifications.entity.UserDevice;
+import com.mygateapp.notifications.enums.NotificationType;
 import com.mygateapp.notifications.push.PushSender;
 import com.mygateapp.notifications.repository.DeviceRepository;
 import com.mygateapp.notifications.repository.NotificationRepository;
@@ -143,6 +144,12 @@ public class NotificationDispatcher {
         job.setProcessedAt(now);
     }
 
+    /**
+     * Android channel the Flutter app creates for SOS ({@code MainActivity.EMERGENCY_CHANNEL_ID}): alarm sound, strong
+     * vibration, lock screen. Other pushes use the app's default channel ({@code gate_updates}).
+     */
+    static final String EMERGENCY_CHANNEL_ID = "emergency_alerts";
+
     /** Payload keys match the Flutter {@code PushMessage.fromData} parser. */
     static PushSender.PushMessage toMessage(Notification notification) {
         Map<String, String> data = new HashMap<>();
@@ -154,7 +161,9 @@ public class NotificationDispatcher {
         if (notification.getReferenceType() != null) {
             data.put("referenceType", notification.getReferenceType().name());
         }
+        // Only a new SOS rings like an alarm; its updates (acknowledged, resolved...) arrive as normal pushes.
+        String channel = notification.getType() == NotificationType.EMERGENCY_ALERT ? EMERGENCY_CHANNEL_ID : null;
         return new PushSender.PushMessage(notification.getTitle(), notification.getBody(), data,
-                notification.getType().mandatory());
+                notification.getType().mandatory(), channel);
     }
 }
