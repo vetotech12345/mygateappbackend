@@ -412,8 +412,9 @@ the alarm channel the app creates in `MainActivity`. Every other push uses the a
 ## 13. Amenity booking and maintenance bills (V11, added 2026-11-30)
 
 Built to the Flutter contract in `mygateapp/docs/AMENITY_BILLING_API.md`. Migration
-`V11__amenities_and_maintenance_bills.sql`; tests `AmenityBookingIT`, `MaintenanceBillIT`. The app hides both features in
-live builds until it is built with `--dart-define=AMENITY_API=true` / `--dart-define=BILLING_API=true`.
+`V11__amenities_and_maintenance_bills.sql`; tests `AmenityBookingIT`, `MaintenanceBillIT`, and the app's live contract test
+`test/live/amenity_billing_live_api_test.dart`. The app shows both features by default; a build for a server older
+than V11 sets `--dart-define=AMENITY_API=false` / `--dart-define=BILLING_API=false`.
 
 | Flutter feature | Endpoints | Who | Notes |
 | --- | --- | --- | --- |
@@ -429,7 +430,7 @@ one bill per flat per month, number `{societyCode}/{yyyy-MM}/{flat}`), `POST /ma
 Permissions: `AMENITY_BOOK`, `BILL_VIEW_OWN` (residents); `AMENITY_MANAGE`, `BILLING_MANAGE` (society and super admins).
 
 Notification types added: `AMENITY_BOOKING` (office confirmed or rejected a booking) and `MAINTENANCE_BILL` (bill
-issued). The app shows them as general notifications until its `NotificationType` enum knows them.
+issued). The app opens the booking or the bill when one is tapped.
 
 Not done: the "3 days before the due date" bill reminder push, blocking amenity dates/slots by the office (no `blocked`
 reason yet besides `active=false`), bulk bill generation and the defaulters report (admin dashboard work).
