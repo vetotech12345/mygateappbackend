@@ -66,6 +66,9 @@ public enum ErrorCode {
     RESIDENT_NOT_ACTIVE(HttpStatus.CONFLICT, "This resident membership is not active."),
     NOT_FLAT_RESIDENT(HttpStatus.FORBIDDEN, "You can only do this for your own flat."),
     NOT_FLAT_OWNER(HttpStatus.FORBIDDEN, "Only the flat owner can add residents."),
+    FLAT_REQUEST_NOT_FOUND(HttpStatus.NOT_FOUND, "This request does not exist."),
+    FLAT_REQUEST_LIMIT(HttpStatus.CONFLICT, "You already have 3 flats waiting for approval. Cancel one to add another."),
+    FLAT_REQUEST_NOT_PENDING(HttpStatus.CONFLICT, "Only a request that is still waiting for approval can be cancelled."),
     FAMILY_MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "This family member does not exist."),
 
     // Guards and gates

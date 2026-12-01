@@ -434,3 +434,34 @@ issued). The app opens the booking or the bill when one is tapped.
 
 Not done: the "3 days before the due date" bill reminder push, blocking amenity dates/slots by the office (no `blocked`
 reason yet besides `active=false`), bulk bill generation and the defaulters report (admin dashboard work).
+
+## 14. Add Home: self sign-up and flat requests (V12, added 2026-12-01)
+
+Built to the Flutter contract in `mygateapp/docs/HOME_SETUP_API.md`. Migration `V12__self_service_flat_requests.sql`;
+tests `OnboardingIT`, `AuthServiceSelfSignupTest`, updated `AuthFlowIT` / `OtpRateLimitIT`, and the app's live contract
+test `test/live/home_setup_live_api_test.dart`. The admin panel is unchanged.
+
+**Sign-in.** With `app.auth.self-signup-enabled` (`SELF_SIGNUP_ENABLED`, default `true`) any number gets an OTP; the
+account is created when the OTP is verified (`role: null`, `profileComplete: false`). Inactive accounts are still
+refused (403 `USER_INACTIVE`) and the OTP rate limits apply to new numbers too. With `false` the old rule applies
+(404 `USER_NOT_REGISTERED`, 403 `NO_ACTIVE_MEMBERSHIP`). A user without an ACTIVE society membership has no role, so
+every society endpoint still answers 403 until the office approves a flat.
+
+| Flutter feature | Endpoints | Who | Notes |
+| --- | --- | --- | --- |
+| Add Home lists | `GET /onboarding/countries`, `/onboarding/cities?country=&q=`, `/onboarding/societies?country=&city=&q=`, `/onboarding/societies/{id}/buildings`, `/onboarding/buildings/{id}/flats?q=` | any signed-in user | Active societies, towers and flats only. No contact details, no residents. Societies capped at 50; the 9 cities with most societies are `popular`. |
+| Ask to join a flat | `POST /onboarding/flat-requests` (JSON, or multipart `data` + up to 3 `documents`) | any signed-in user with a name | Creates a PENDING flat membership (`self_requested`), so the panel's Pending approvals list shows it. `relation` OWNER / CO_OWNER / OWNER_FAMILY / TENANT maps to occupancy OWNER / OWNER / FAMILY / TENANT. LET_OUT and VACANT only for owners. Owner name/mobile kept for tenants. 409 `RESIDENT_ALREADY_LINKED`, 409 `FLAT_REQUEST_LIMIT` (3 waiting). Admins notified with the details in the text. |
+| My homes / Manage Flats | `GET /onboarding/flat-requests`, `DELETE /onboarding/flat-requests/{id}` | the requester | ACTIVE, PENDING and the last 30 days' REJECTED (with `rejectionReason`). Withdraw only a PENDING self request (row and documents deleted). |
+| Test notification | `POST /notifications/test` | any signed-in user | GENERAL push to the caller, sent even if general notifications are off. |
+
+**Decisions.** The office keeps using `POST /residents/{id}/approve|reject`. Approval now notifies with
+`referenceType: RESIDENCE` (the app reloads `/users/me` and opens the home); rejection now notifies too, with the
+reason. An approved OWNER_FAMILY request is also listed in the flat's My Family (relation OTHER, app access) so the
+owner can remove it. `GET /residents` and `/residents/{id}` add `selfRequested`, `relation`, `occupancyStatus`,
+`ownerName`, `ownerMobile` and `documents` (signed links) for the panel to show later.
+
+**Config.** `spring.servlet.multipart.max-request-size` is now 16 MB (3 documents of 5 MB); a reverse proxy in front
+of the API needs a body limit of at least that much for `POST /onboarding/flat-requests`.
+
+Not done: showing the new request fields and documents in the admin panel, a per-society switch for self sign-up,
+letting the flat's owner approve a tenant or family request, and switching between several approved flats in the app.

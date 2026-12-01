@@ -22,7 +22,9 @@ public class Notification extends IdentifiedEntity {
     public enum ReferenceType {
         VISITOR, DELIVERY, STAFF, COMPLAINT, NOTICE,
         VEHICLE, PARKING_REQUEST, PARKING_ALLOCATION, PARKING_PERMIT, PARKING_SESSION, PARKING_PAYMENT,
-        EMERGENCY_ALERT, GATE_PASS, KID_EXIT_PASS, POLL, EVENT, AMENITY_BOOKING, MAINTENANCE_BILL
+        EMERGENCY_ALERT, GATE_PASS, KID_EXIT_PASS, POLL, EVENT, AMENITY_BOOKING, MAINTENANCE_BILL,
+        /** A flat membership ("Add Home" request) was approved or rejected. */
+        RESIDENCE
     }
 
     @Column(name = "user_id", nullable = false)

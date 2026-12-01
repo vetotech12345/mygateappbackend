@@ -58,10 +58,17 @@ class AuthFlowIT extends IntegrationTest {
     }
 
     @Test
-    void unregisteredNumberIsRejected() throws Exception {
-        postJson("/api/v1/auth/request-otp", Map.of("mobile", randomMobile()), null)
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("USER_NOT_REGISTERED"));
+    void newNumberSignsInAndGetsAnAccountWithoutAccess() throws Exception {
+        // Self sign-up ("Add Home"): the account is created on OTP verification, with no role until a flat is approved.
+        String fresh = randomMobile();
+        postJson("/api/v1/auth/request-otp", Map.of("mobile", fresh), null).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE mobile = ?", Integer.class, fresh)).isZero();
+        postJson("/api/v1/auth/verify-otp", Map.of("mobile", fresh, "otp", OTP), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.mobile").value(fresh))
+                .andExpect(jsonPath("$.user.role").isEmpty())
+                .andExpect(jsonPath("$.user.profileComplete").value(false));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE mobile = ?", Integer.class, fresh)).isOne();
     }
 
     @Test
@@ -81,12 +88,12 @@ class AuthFlowIT extends IntegrationTest {
     }
 
     @Test
-    void userWithoutMembershipCannotSignIn() throws Exception {
+    void userWithoutMembershipSignsInToAddAHome() throws Exception {
         String loner = randomMobile();
         data.user(loner, "No Society", UserStatus.ACTIVE);
-        postJson("/api/v1/auth/request-otp", Map.of("mobile", loner), null)
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("NO_ACTIVE_MEMBERSHIP"));
+        JsonNode tokens = login(loner);
+        assertThat(tokens.get("user").get("role").isNull()).isTrue();
+        assertThat(tokens.get("user").get("memberships")).isEmpty();
     }
 
     @Test

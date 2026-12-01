@@ -44,6 +44,9 @@ public interface FlatMembershipRepository extends JpaRepository<FlatMembership, 
 
     long countByUserIdAndSocietyIdAndStatus(UUID userId, UUID societyId, FlatMembership.Status status);
 
+    /** "Add Home" requests of a user that are still waiting for approval. */
+    long countByUserIdAndStatusAndSelfRequestedTrue(UUID userId, FlatMembership.Status status);
+
     long countBySocietyIdAndStatus(UUID societyId, FlatMembership.Status status);
 
     @Query("""

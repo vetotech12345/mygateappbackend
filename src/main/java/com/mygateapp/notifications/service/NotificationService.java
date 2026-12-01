@@ -57,6 +57,23 @@ public class NotificationService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void notifyUsers(Collection<UUID> userIds, UUID societyId, NotificationType type, String title, String body,
                             Notification.ReferenceType referenceType, UUID referenceId) {
+        send(userIds, societyId, type, title, body, referenceType, referenceId, false);
+    }
+
+    /**
+     * "Not getting notifications? Test now": pushes a test notification to the caller's devices, even when they turned
+     * general notifications off, so they can tell a phone or permission problem from a preference.
+     */
+    @Transactional
+    public void sendTest() {
+        UUID userId = access.currentUserId();
+        UUID societyId = access.access().defaultSocietyId().orElse(null);
+        send(List.of(userId), societyId, NotificationType.GENERAL, "Test notification",
+                "Notifications are working on this phone.", null, null, true);
+    }
+
+    private void send(Collection<UUID> userIds, UUID societyId, NotificationType type, String title, String body,
+                      Notification.ReferenceType referenceType, UUID referenceId, boolean ignorePreferences) {
         if (userIds == null || userIds.isEmpty()) {
             return;
         }
@@ -78,7 +95,7 @@ public class NotificationService {
             job.setNotificationId(notification.getId());
             job.setCreatedAt(now);
             job.setNextAttemptAt(now);
-            if (!type.mandatory() && !isEnabled(userId, type)) {
+            if (!ignorePreferences && !type.mandatory() && !isEnabled(userId, type)) {
                 job.setStatus(NotificationOutbox.Status.SKIPPED);
                 job.setLastError("Disabled in user preferences");
                 job.setProcessedAt(now);

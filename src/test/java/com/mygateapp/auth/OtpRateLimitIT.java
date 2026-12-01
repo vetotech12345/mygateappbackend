@@ -36,10 +36,11 @@ class OtpRateLimitIT extends IntegrationTest {
     }
 
     @Test
-    void unknownNumbersCountTowardsTheLimitToo() throws Exception {
+    void newNumbersAreLimitedToo() throws Exception {
+        // With self sign-up ("Add Home") a new number gets codes too, under the same limit.
         String unknown = randomMobile();
         for (int i = 0; i < 3; i++) {
-            postJson("/api/v1/auth/request-otp", Map.of("mobile", unknown), null).andExpect(status().isNotFound());
+            postJson("/api/v1/auth/request-otp", Map.of("mobile", unknown), null).andExpect(status().isOk());
         }
         postJson("/api/v1/auth/request-otp", Map.of("mobile", unknown), null).andExpect(status().isTooManyRequests());
     }

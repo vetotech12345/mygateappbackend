@@ -80,7 +80,7 @@ Generated from the running application's OpenAPI document (125 operations on 96 
 | POST | `/api/v1/auth/logout` | Revoke the session of the given refresh token (idempotent) |
 | GET | `/api/v1/auth/me` | Current user (alias of GET /api/v1/users/me) |
 | POST | `/api/v1/auth/refresh` | Exchange a refresh token for a new token pair (the refresh token is rotated) |
-| POST | `/api/v1/auth/request-otp` | Send an OTP to a registered mobile number |
+| POST | `/api/v1/auth/request-otp` | Send an OTP. With self sign-up on (`SELF_SIGNUP_ENABLED`, default) any active or new number; a new number's account is created on verification and starts on Add Home |
 | POST | `/api/v1/auth/verify-otp` | Verify the OTP and receive an access + refresh token pair |
 
 ### Users
@@ -154,6 +154,19 @@ Generated from the running application's OpenAPI document (125 operations on 96 
 | GET | `/api/v1/residents/me/family-members` |  |
 | POST | `/api/v1/residents/me/family-members` | Add a household member without a login (shown in the resident profile) |
 | DELETE | `/api/v1/residents/me/family-members/{id}` |  |
+
+### Onboarding (Add Home, any signed-in user)
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/v1/onboarding/countries` | Countries that have active societies, most societies first |
+| GET | `/api/v1/onboarding/cities` | Cities with active societies, A-Z; the cities with the most societies are flagged popular |
+| GET | `/api/v1/onboarding/societies` | Active societies by name (at most 50): filter by city and search by name or address |
+| GET | `/api/v1/onboarding/societies/{id}/buildings` | Active buildings (towers) of a society |
+| GET | `/api/v1/onboarding/buildings/{id}/flats` | Active flats of a building; search by flat number or wing |
+| POST | `/api/v1/onboarding/flat-requests` | Ask to join a flat (JSON, or multipart `data` + up to 3 `documents`). The society office is notified. |
+| GET | `/api/v1/onboarding/flat-requests` | My flats: approved, waiting for approval, and not approved in the last 30 days (with reason) |
+| DELETE | `/api/v1/onboarding/flat-requests/{id}` | Withdraw a request that is still waiting for approval |
 
 ### Guards & gates
 
@@ -254,6 +267,7 @@ Generated from the running application's OpenAPI document (125 operations on 96 
 | PATCH | `/api/v1/notifications/{id}/read` | Mark one notification as read (POST for the Flutter app, PATCH per the API spec) |
 | POST | `/api/v1/notifications/{id}/read` | Mark one notification as read (POST for the Flutter app, PATCH per the API spec) |
 | POST | `/api/v1/notifications/read-all` |  |
+| POST | `/api/v1/notifications/test` | Send a test push to the caller's devices ("Not getting notifications? Test now") |
 | GET | `/api/v1/notifications/unread-count` |  |
 | GET | `/api/v1/users/me/notification-preferences` | Per-type push preferences. VISITOR_APPROVAL_REQUEST is always enabled. |
 | PUT | `/api/v1/users/me/notification-preferences` |  |
