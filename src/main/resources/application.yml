@@ -36,7 +36,8 @@ spring:
   servlet:
     multipart:
       max-file-size: 5MB
-      max-request-size: 6MB
+      # Add Home takes up to 3 documents of 5 MB each (app.files.max-size still limits each file).
+      max-request-size: 16MB
   threads:
     virtual:
       enabled: true
@@ -73,6 +74,10 @@ springdoc:
   default-produces-media-type: application/json
 
 app:
+  auth:
+    # Any number can sign in with an OTP and ask to join a flat ("Add Home"); the society office approves.
+    # false: only numbers the office has added can sign in (the behaviour before V12).
+    self-signup-enabled: ${SELF_SIGNUP_ENABLED:true}
   jwt:
     secret: ${JWT_SECRET:}
     issuer: ${JWT_ISSUER:mygateapp}

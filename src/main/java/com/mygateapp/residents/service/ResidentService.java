@@ -7,8 +7,10 @@ import com.mygateapp.common.Strings;
 import com.mygateapp.common.dto.PageResponse;
 import com.mygateapp.exception.ApiException;
 import com.mygateapp.exception.ErrorCode;
+import com.mygateapp.files.service.FileService;
 import com.mygateapp.flats.entity.Flat;
 import com.mygateapp.flats.service.FlatService;
+import com.mygateapp.notifications.entity.Notification;
 import com.mygateapp.notifications.enums.NotificationType;
 import com.mygateapp.notifications.service.NotificationService;
 import com.mygateapp.residents.dto.ResidentDtos;
@@ -17,6 +19,7 @@ import com.mygateapp.residents.entity.FamilyRelation;
 import com.mygateapp.residents.entity.FlatMembership;
 import com.mygateapp.residents.repository.FamilyMemberRepository;
 import com.mygateapp.residents.repository.FlatMembershipRepository;
+import com.mygateapp.residents.repository.ResidenceDocumentRepository;
 import com.mygateapp.security.AccessService;
 import com.mygateapp.security.Permission;
 import com.mygateapp.security.Role;
@@ -58,12 +61,14 @@ public class ResidentService {
     private final NotificationService notifications;
     private final AccessService access;
     private final AuditService audit;
+    private final ResidenceDocumentRepository documents;
+    private final FileService files;
     private final Clock clock;
 
     public ResidentService(FlatMembershipRepository flatMemberships, FamilyMemberRepository familyMembers,
                            SocietyMembershipRepository societyMemberships, UserRepository users, UserService userService,
                            FlatService flatService, NotificationService notifications, AccessService access,
-                           AuditService audit, Clock clock) {
+                           AuditService audit, ResidenceDocumentRepository documents, FileService files, Clock clock) {
         this.flatMemberships = flatMemberships;
         this.familyMembers = familyMembers;
         this.societyMemberships = societyMemberships;
@@ -73,6 +78,8 @@ public class ResidentService {
         this.notifications = notifications;
         this.access = access;
         this.audit = audit;
+        this.documents = documents;
+        this.files = files;
         this.clock = clock;
     }
 
@@ -149,11 +156,14 @@ public class ResidentService {
         }
         applyPrimary(membership, false);
         syncSocietyMembership(membership.getSocietyId(), membership.getUser().getId());
+        if (membership.isSelfRequested() && membership.getOccupancy() == FlatMembership.Occupancy.FAMILY) {
+            listUnderHousehold(membership);
+        }
         String label = membership.getFlat().toRef().label();
         audit.record(membership.getSocietyId(), "RESIDENT_APPROVED", "RESIDENT", id,
                 membership.getUser().displayName() + " approved for " + label, Map.of());
         notifications.notifyUsers(List.of(membership.getUser().getId()), membership.getSocietyId(), NotificationType.GENERAL,
-                "Residence approved", "You can now use the app for " + label + ".", null, null);
+                "Residence approved", "You can now use the app for " + label + ".", Notification.ReferenceType.RESIDENCE, id);
         return toResponse(membership, null);
     }
 
@@ -166,9 +176,15 @@ public class ResidentService {
         membership.setStatus(FlatMembership.Status.REJECTED);
         membership.setEndReason(request == null ? null : Strings.trimToNull(request.reason()));
         syncSocietyMembership(membership.getSocietyId(), membership.getUser().getId());
+        String label = membership.getFlat().toRef().label();
         audit.record(membership.getSocietyId(), "RESIDENT_REJECTED", "RESIDENT", id,
-                "Resident request for " + membership.getFlat().toRef().label() + " rejected",
+                "Resident request for " + label + " rejected",
                 Map.of("reason", membership.getEndReason() == null ? "" : membership.getEndReason()));
+        notifications.notifyUsers(List.of(membership.getUser().getId()), membership.getSocietyId(), NotificationType.GENERAL,
+                "Request not approved", "Your request for " + label + " was not approved."
+                        + (membership.getEndReason() == null ? " Contact your society office for details."
+                        : " Reason: " + membership.getEndReason()),
+                Notification.ReferenceType.RESIDENCE, id);
         return toResponse(membership, null);
     }
 
@@ -419,7 +435,45 @@ public class ResidentService {
         return new ResidentDtos.ResidentResponse(m.getId(), u.getId(), u.getName(), u.getMobile(), u.getEmail(),
                 m.getFlat().toRef(), m.getOccupancy(), m.getStatus(), m.isPrimary(), m.getStartDate(), m.getEndDate(),
                 m.getEndReason(), m.getApprovedAt(), m.getCreatedAt(),
-                members.stream().map(f -> toFamily(f, m.getFlat().getId())).toList());
+                members.stream().map(f -> toFamily(f, m.getFlat().getId())).toList(),
+                m.isSelfRequested(), m.getRelation(), m.getOccupancyStatus(), m.getOwnerName(), m.getOwnerMobile(),
+                m.isSelfRequested() ? documentsOf(m.getId()) : List.of());
+    }
+
+    /** Documents sent with an "Add Home" request, with signed download links. */
+    List<ResidentDtos.DocumentResponse> documentsOf(UUID membershipId) {
+        return documents.findByMembershipIdOrderByCreatedAt(membershipId).stream()
+                .flatMap(d -> files.find(d.getFileId()).stream()
+                        .map(f -> new ResidentDtos.DocumentResponse(d.getId(), d.getKind(), f.getOriginalName(),
+                                f.getContentType(), f.getSizeBytes(), files.signedUrl(f.getId()))))
+                .toList();
+    }
+
+    /**
+     * A family member of the owner who joined through "Add Home" is listed under the flat's My Family, like the
+     * members the residents add themselves, so the owner sees them and can remove their app access.
+     */
+    private void listUnderHousehold(FlatMembership membership) {
+        UUID flatId = membership.getFlat().getId();
+        flatMemberships.findActiveForFlat(flatId).stream()
+                .filter(m -> m.getOccupancy() != FlatMembership.Occupancy.FAMILY)
+                .findFirst()
+                .ifPresent(household -> {
+                    User user = membership.getUser();
+                    FamilyMember member = new FamilyMember();
+                    member.setFlatMembershipId(household.getId());
+                    member.setFlatId(flatId);
+                    member.setSocietyId(membership.getSocietyId());
+                    member.setName(user.displayName());
+                    member.setRelation(FamilyRelation.OTHER.name());
+                    member.setMobile(user.getMobile());
+                    member.setMinor(false);
+                    member.setAppAccess(true);
+                    member.setUserId(user.getId());
+                    member.setAccessMembershipId(membership.getId());
+                    member.setCreatedBy(access.currentUserId());
+                    familyMembers.save(member);
+                });
     }
 
     private static ResidentDtos.FamilyMemberResponse toFamily(FamilyMember f, UUID flatId) {

@@ -62,6 +62,13 @@ public class NotificationController {
         notificationService.markAllRead();
     }
 
+    @PostMapping("/notifications/test")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Send a test push to the caller's devices (\"Not getting notifications? Test now\")")
+    public void sendTest() {
+        notificationService.sendTest();
+    }
+
     @GetMapping("/users/me/notification-preferences")
     @Operation(summary = "Per-type push preferences. VISITOR_APPROVAL_REQUEST is always enabled.")
     public Map<NotificationType, Boolean> preferences() {

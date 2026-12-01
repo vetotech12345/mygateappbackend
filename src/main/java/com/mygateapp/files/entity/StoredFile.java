@@ -19,7 +19,7 @@ import lombok.Setter;
 @Setter
 public class StoredFile extends IdentifiedEntity {
 
-    public enum Purpose { VISITOR_PHOTO, COMPLAINT_ATTACHMENT, NOTICE_ATTACHMENT, STAFF_PHOTO, AVATAR }
+    public enum Purpose { VISITOR_PHOTO, COMPLAINT_ATTACHMENT, NOTICE_ATTACHMENT, STAFF_PHOTO, AVATAR, RESIDENCE_PROOF }
 
     @Column(name = "society_id")
     private UUID societyId;

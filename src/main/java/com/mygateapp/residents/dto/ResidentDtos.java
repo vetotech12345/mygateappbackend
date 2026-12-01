@@ -2,6 +2,7 @@ package com.mygateapp.residents.dto;
 
 import com.mygateapp.common.dto.Refs;
 import com.mygateapp.residents.entity.FlatMembership;
+import com.mygateapp.residents.entity.ResidenceDocument;
 import com.mygateapp.users.dto.UserDtos;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
@@ -65,12 +66,22 @@ public final class ResidentDtos {
             String mobile) {
     }
 
-    /** A resident = one person's membership of one flat ({@code id} is the membership id). */
+    /**
+     * A resident = one person's membership of one flat ({@code id} is the membership id). The fields after
+     * {@code familyMembers} come from the app's "Add Home" request and are null for office-added residents.
+     */
     public record ResidentResponse(
             UUID id, UUID userId, String name, String mobile, String email, Refs.FlatRef flat,
             FlatMembership.Occupancy occupancy, FlatMembership.Status status, boolean primary,
             LocalDate startDate, LocalDate endDate, String endReason, Instant approvedAt, Instant createdAt,
-            List<FamilyMemberResponse> familyMembers) {
+            List<FamilyMemberResponse> familyMembers,
+            boolean selfRequested, FlatMembership.Relation relation, FlatMembership.OccupancyStatus occupancyStatus,
+            String ownerName, String ownerMobile, List<DocumentResponse> documents) {
+    }
+
+    /** A sale deed or rental agreement sent with a request; {@code url} is signed and expires. */
+    public record DocumentResponse(UUID id, ResidenceDocument.Kind kind, String name, String contentType, long sizeBytes,
+                                   String url) {
     }
 
     public record MyResidentProfile(UUID userId, String name, String mobile, String email,
