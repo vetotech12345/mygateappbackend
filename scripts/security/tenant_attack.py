@@ -176,7 +176,9 @@ def body_for(op):
     return None
 
 
-SKIP = re.compile(r"^/api/v1/(auth/|files/)")
+# Add Home lists every active society's buildings and flats to any signed-in user (names and numbers only, no
+# residents or contacts), so these are public on purpose, not tenant data. Flat requests stay tested.
+SKIP = re.compile(r"^/api/v1/(auth/|files/|onboarding/(societies|buildings)/)")
 attackers = {"adminB": adminB, "residentB": residentB, "guardB": guardB}
 leaks, inconclusive, tested = [], [], 0
 

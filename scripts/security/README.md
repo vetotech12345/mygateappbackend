@@ -17,5 +17,9 @@ missing access check; anything still answered with 400 is listed as *inconclusiv
 `intra_attack.py` prints every 2xx a different resident or a guard gets on the demo resident's resources; each must be
 explainable (society-wide data such as notices, or a guard's gate duties).
 
+Skipped on purpose: `/auth/`, `/files/` (signed links) and the Add Home lists
+`/onboarding/societies/{id}/buildings` and `/onboarding/buildings/{id}/flats`. Every signed-in user, even one with no
+society yet, may read any active society's building names and flat numbers to pick a home (no residents or contacts).
+
 Run both after adding endpoints. Result on 2026-11-18: 330 cross-society requests, 0 leaks; intra-society 2xx only
 on society-wide data and guard gate operations.
