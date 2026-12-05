@@ -6,10 +6,9 @@ import com.mygateapp.notifications.entity.Notification;
 import com.mygateapp.notifications.enums.NotificationType;
 import com.mygateapp.notifications.service.NotificationService;
 import com.mygateapp.residents.repository.FlatMembershipRepository;
-import com.mygateapp.security.Role;
+import com.mygateapp.security.AccessService;
+import com.mygateapp.security.Permission;
 import com.mygateapp.society.entity.Society;
-import com.mygateapp.society.entity.SocietyMembership;
-import com.mygateapp.society.repository.SocietyMembershipRepository;
 import com.mygateapp.society.repository.SocietyRepository;
 import com.mygateapp.guards.repository.GuardRepository;
 import com.mygateapp.users.entity.User;
@@ -32,18 +31,18 @@ public class ParkingSupport {
     private final NotificationService notifications;
     private final FlatMembershipRepository flatMemberships;
     private final GuardRepository guards;
-    private final SocietyMembershipRepository memberships;
+    private final AccessService access;
     private final SocietyRepository societies;
     private final UserRepository users;
 
     public ParkingSupport(JdbcTemplate jdbc, NotificationService notifications, FlatMembershipRepository flatMemberships,
-                          GuardRepository guards, SocietyMembershipRepository memberships, SocietyRepository societies,
+                          GuardRepository guards, AccessService access, SocietyRepository societies,
                           UserRepository users) {
         this.jdbc = jdbc;
         this.notifications = notifications;
         this.flatMemberships = flatMemberships;
         this.guards = guards;
-        this.memberships = memberships;
+        this.access = access;
         this.societies = societies;
         this.users = users;
     }
@@ -110,11 +109,10 @@ public class ParkingSupport {
         notify(guards.findOnDutyGuardUserIds(societyId, null), societyId, title, body, type, referenceId);
     }
 
-    public void notifyAdmins(UUID societyId, String title, String body, Notification.ReferenceType type,
-                             UUID referenceId) {
-        List<UUID> admins = memberships.findBySocietyIdAndRoleAndStatus(societyId, Role.SOCIETY_ADMIN,
-                SocietyMembership.Status.ACTIVE).stream().map(SocietyMembership::getUserId).toList();
-        notify(admins, societyId, title, body, type, referenceId);
+    /** Staff of the society holding {@code permission}: Society Admins and any other role granted it. */
+    public void notifyAdmins(UUID societyId, Permission permission, String title, String body,
+                             Notification.ReferenceType type, UUID referenceId) {
+        notify(access.userIdsWithPermission(societyId, permission), societyId, title, body, type, referenceId);
     }
 
     public void notify(Collection<UUID> userIds, UUID societyId, String title, String body,

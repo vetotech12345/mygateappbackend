@@ -32,8 +32,8 @@ import org.springframework.web.multipart.MultipartFile;
 @Tag(name = "Domestic staff", description = "Maids, drivers, cooks...: registration, flat assignment and gate attendance")
 public class DomesticStaffController {
 
-    private static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
-    private static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
+    private static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final DomesticStaffService service;
 

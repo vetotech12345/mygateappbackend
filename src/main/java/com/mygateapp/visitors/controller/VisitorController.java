@@ -33,7 +33,7 @@ import org.springframework.web.multipart.MultipartFile;
 @Tag(name = "Visitors", description = "Walk-in requests, resident approvals, invitations (pre-approval) and gate entry/exit")
 public class VisitorController {
 
-    private static final String ANY_MEMBER = "hasAnyRole('RESIDENT','GUARD','SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ANY_MEMBER = "hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final VisitorService visitorService;
 

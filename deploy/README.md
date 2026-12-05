@@ -99,8 +99,8 @@ khud karti hai. Nahi hai to pipeline **ek command** print karegi, use VPS par ek
 
 ## 3. Pipeline kya karta hai
 
-**Backend** (`.github/workflows/ci.yml`): `test` (unit + Testcontainers) → `api-security` (cross-society attack, 1 leak
-= fail) → `image` → `deploy`:
+**Backend** (`.github/workflows/ci.yml`): `test` (unit + Testcontainers) → `api-security` (cross-society aur role attack,
+1 leak/violation = fail) → `image` → `deploy`:
 
 1. **Folders** `/opt/safegate-be`, `/opt/safegate-admin` (sirf pehli baar; sudo chahiye ho to).
 2. **Upload** compose file, scripts, nginx templates (`scp`). `.env` / secrets kabhi repo se nahi aate.
@@ -151,6 +151,9 @@ cd /opt/safegate-admin && SAFEGATE_ADMIN_IMAGE=docker.io/<user>/safegate-admin:<
 ```
 
 > Rollback me DB migrations **wapas nahi hoti**. Backups ko VPS se bahar bhi copy karo (rclone/rsync).
+
+> **Configurable roles (V13–V15):** backend aur dashboard saath deploy karo, pehle backend. V13 se purani image naye
+> roles aur permission codes nahi jaanti — migrations ke baad rollback hua to jaldi fixed image deploy karo (fix forward).
 
 ## 6. Flutter app
 

@@ -101,7 +101,7 @@ public class VehicleService {
     @Transactional
     public VehicleResponse create(CreateVehicleRequest request) {
         UUID societyId = access.societyId();
-        boolean admin = access.core().hasPermission(societyId, Permission.VEHICLE_MANAGE);
+        boolean admin = access.core().hasPermission(societyId, Permission.VEHICLE_CREATE);
         Category category;
         UUID flatId = request.flatId();
         User actor = support.user(access.currentUserId());
@@ -147,11 +147,16 @@ public class VehicleService {
         vehicle.setCreatedBy(actor.getId());
         if (admin) {
             vehicle.setOwnerName(Strings.trimToNull(request.ownerName()));
-            vehicle.setRegistrationStatus(RegistrationStatus.APPROVED);
             vehicle.setSubmittedAt(now);
-            vehicle.setReviewedAt(now);
-            vehicle.setReviewedBy(actor.getId());
-            vehicle.setReviewRemarks("Registered by the society office");
+            if (access.core().hasPermission(societyId, Permission.VEHICLE_APPROVE)) {
+                vehicle.setRegistrationStatus(RegistrationStatus.APPROVED);
+                vehicle.setReviewedAt(now);
+                vehicle.setReviewedBy(actor.getId());
+                vehicle.setReviewRemarks("Registered by the society office");
+            } else {
+                // Office staff who may register but not approve: someone with VEHICLE_APPROVE reviews it.
+                vehicle.setRegistrationStatus(RegistrationStatus.PENDING);
+            }
         } else {
             vehicle.setOwnerUserId(actor.getId());
             vehicle.setOwnerName(actor.getName());
@@ -164,9 +169,9 @@ public class VehicleService {
                 "Vehicle " + number + " registered (" + category + ")",
                 Map.of("status", vehicle.getRegistrationStatus().name(), "type", vehicle.getVehicleType().name()));
         if (vehicle.getRegistrationStatus() == RegistrationStatus.PENDING) {
-            support.notifyAdmins(societyId, "Vehicle waiting for approval",
-                    number + " was registered by a resident and needs review.", Notification.ReferenceType.VEHICLE,
-                    vehicle.getId());
+            support.notifyAdmins(societyId, Permission.VEHICLE_APPROVE, "Vehicle waiting for approval",
+                    number + " was registered by " + (admin ? "the society office" : "a resident") + " and needs review.",
+                    Notification.ReferenceType.VEHICLE, vehicle.getId());
         }
         return toResponse(vehicle, refLoader.refs(), admin);
     }
@@ -176,7 +181,9 @@ public class VehicleService {
     @Transactional
     public VehicleResponse update(UUID id, UpdateVehicleRequest request) {
         Vehicle vehicle = lock(id);
-        boolean admin = access.core().hasPermission(vehicle.getSocietyId(), Permission.VEHICLE_MANAGE);
+        boolean admin = access.core().hasPermission(vehicle.getSocietyId(), Permission.VEHICLE_EDIT);
+        // Changes by someone who may not approve registrations go back for approval, as a resident's would.
+        boolean approver = admin && access.core().hasPermission(vehicle.getSocietyId(), Permission.VEHICLE_APPROVE);
         if (!admin) {
             requireOwnFlat(vehicle, Permission.VEHICLE_REGISTER_OWN);
             if (request.ownerName() != null) {
@@ -197,7 +204,7 @@ public class VehicleService {
                     throw new ApiException(ErrorCode.VEHICLE_LIMIT_REACHED);
                 }
                 vehicle.setActive(true);
-                if (!admin) {
+                if (!approver) {
                     markPending(vehicle);
                 }
                 changes.put("active", true);
@@ -239,13 +246,14 @@ public class VehicleService {
         }
         if (identityChanged) {
             allocationService.renumberPermits(vehicle.getId(), vehicle.getRegistrationNumber(), vehicle.getVehicleType());
-            if (!admin && vehicle.getRegistrationStatus() == RegistrationStatus.APPROVED) {
+            if (!approver && vehicle.getRegistrationStatus() == RegistrationStatus.APPROVED) {
                 // A changed number/type must be re-verified; its slot and permits wait for the new approval.
                 markPending(vehicle);
                 allocationService.suspendForVehicle(vehicle.getId());
                 changes.put("registrationStatus", "PENDING (re-approval)");
-                support.notifyAdmins(vehicle.getSocietyId(), "Vehicle changed: approval needed",
-                        vehicle.getRegistrationNumber() + " was edited by a resident and needs review.",
+                support.notifyAdmins(vehicle.getSocietyId(), Permission.VEHICLE_APPROVE, "Vehicle changed: approval needed",
+                        vehicle.getRegistrationNumber() + " was edited by " + (admin ? "the society office" : "a resident")
+                                + " and needs review.",
                         Notification.ReferenceType.VEHICLE, vehicle.getId());
             }
         }
@@ -270,7 +278,7 @@ public class VehicleService {
         save(vehicle);
         audit.record(vehicle.getSocietyId(), "VEHICLE_SUBMITTED", "VEHICLE", id,
                 "Vehicle " + vehicle.getRegistrationNumber() + " sent for approval", Map.of());
-        support.notifyAdmins(vehicle.getSocietyId(), "Vehicle waiting for approval",
+        support.notifyAdmins(vehicle.getSocietyId(), Permission.VEHICLE_APPROVE, "Vehicle waiting for approval",
                 vehicle.getRegistrationNumber() + " needs review.", Notification.ReferenceType.VEHICLE, id);
         return toResponse(vehicle, refLoader.refs(), false);
     }
@@ -279,7 +287,7 @@ public class VehicleService {
 
     @Transactional
     public VehicleResponse approve(UUID id, String remarks) {
-        Vehicle vehicle = lockForAdmin(id);
+        Vehicle vehicle = lockForReview(id);
         if (!vehicle.isActive()) {
             throw new ApiException(ErrorCode.VEHICLE_INACTIVE);
         }
@@ -300,7 +308,7 @@ public class VehicleService {
 
     @Transactional
     public VehicleResponse reject(UUID id, String remarks) {
-        Vehicle vehicle = lockForAdmin(id);
+        Vehicle vehicle = lockForReview(id);
         if (vehicle.getRegistrationStatus() != RegistrationStatus.PENDING) {
             throw new ApiException(ErrorCode.VEHICLE_NOT_PENDING);
         }
@@ -317,7 +325,7 @@ public class VehicleService {
 
     @Transactional
     public VehicleResponse suspend(UUID id, String remarks) {
-        Vehicle vehicle = lockForAdmin(id);
+        Vehicle vehicle = lockForReview(id);
         if (vehicle.getRegistrationStatus() != RegistrationStatus.APPROVED) {
             throw new ApiException(ErrorCode.VEHICLE_NOT_APPROVED);
         }
@@ -338,7 +346,7 @@ public class VehicleService {
     @Transactional(readOnly = true)
     public PageResponse<VehicleResponse> list(String q, Category category, RegistrationStatus status, UUID flatId,
                                               Boolean active, Integer page, Integer size, String sort) {
-        ParkingAccess.Scope scope = access.readScope(Permission.VEHICLE_MANAGE, false);
+        ParkingAccess.Scope scope = access.readScope(Permission.VEHICLE_VIEW, false);
         Collection<UUID> flatIds = scope.resident() ? Ids.orNil(scope.flatIds()) : Ids.orNil(List.of());
         String like = Strings.likePattern(q);
         String numberLike = q == null || q.isBlank() ? null : "%" + VehicleNumbers.normalize(q).replace("%", "") + "%";
@@ -356,7 +364,7 @@ public class VehicleService {
 
     @Transactional(readOnly = true)
     public VehicleResponse get(UUID id) {
-        ParkingAccess.Scope scope = access.readScope(Permission.VEHICLE_MANAGE, false);
+        ParkingAccess.Scope scope = access.readScope(Permission.VEHICLE_VIEW, false);
         Vehicle vehicle = vehicles.findById(id).orElseThrow(() -> new ApiException(ErrorCode.VEHICLE_NOT_FOUND));
         access.ensureSameSociety(vehicle.getSocietyId(), scope.societyId(), ErrorCode.VEHICLE_NOT_FOUND);
         if (!scope.canSeeFlat(vehicle.getFlatId())) {
@@ -417,9 +425,10 @@ public class VehicleService {
         return vehicle;
     }
 
-    private Vehicle lockForAdmin(UUID id) {
+    /** Approve, reject and suspend: reviewing a registration is an approval. */
+    private Vehicle lockForReview(UUID id) {
         Vehicle vehicle = lock(id);
-        access.core().require(vehicle.getSocietyId(), Permission.VEHICLE_MANAGE);
+        access.core().require(vehicle.getSocietyId(), Permission.VEHICLE_APPROVE);
         return vehicle;
     }
 

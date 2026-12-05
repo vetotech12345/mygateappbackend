@@ -193,7 +193,7 @@ public class ParkingRequestService {
         audit.record(societyId, "PARKING_REQUEST_CREATED", "PARKING_REQUEST", request.getId(),
                 "Parking request " + request.getReferenceNumber() + " (" + request.getType() + ")",
                 Map.of("vehicle", request.getVehicleNumber()));
-        support.notifyAdmins(societyId, "New parking request", request.getReferenceNumber() + ": "
+        support.notifyAdmins(societyId, Permission.PARKING_ALLOCATION_MANAGE, "New parking request", request.getReferenceNumber() + ": "
                         + label(request.getType()) + " for " + request.getVehicleNumber() + ".",
                 Notification.ReferenceType.PARKING_REQUEST, request.getId());
         return toResponse(request, refLoader.refs());
@@ -279,7 +279,7 @@ public class ParkingRequestService {
                     .orElseThrow(() -> new ApiException(ErrorCode.PARKING_UNAVAILABLE));
             approveWith(request, slot, true, null);
         } else {
-            support.notifyAdmins(societyId, "Visitor parking request",
+            support.notifyAdmins(societyId, Permission.PARKING_ALLOCATION_MANAGE, "Visitor parking request",
                     request.getReferenceNumber() + ": visitor vehicle " + number + " needs a slot.",
                     Notification.ReferenceType.PARKING_REQUEST, request.getId());
         }

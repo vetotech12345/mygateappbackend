@@ -15,7 +15,11 @@ PostgreSQL (17 in development and tests; 13+ supported). The schema is owned by 
 | `V8__seed_roles_and_permissions` | role and permission reference data, default platform settings |
 | `V9__vehicles_and_parking` | society_parking_settings, vehicles, parking_areas, parking_slots, parking_rate_plans, parking_requests, parking_allocations, parking_permits, parking_verifications, parking_sessions, parking_movements, parking_quotes, parking_payments, parking_payment_events, parking_receipts; parking permissions; `VEHICLE_ENTRY` guard toggle. Design, ER diagram and migration notes: [PARKING_DATABASE_DESIGN.md](PARKING_DATABASE_DESIGN.md) |
 
-New changes always go into a new `V10__...` file; applied migrations are never edited.
+| `V13__rbac_dynamic_roles` | Configurable roles: `permission_modules`; `roles` gains name, category, `base_type`, `society_id` (custom roles), `is_system`, status and audit columns; `permissions` gains `module_code`, `action`, `scope`; `role_permissions.granted_at/by`; `society_memberships.assigned_by`; 13 new administrative role templates; `ROLE_VIEW`, `ROLE_MANAGE`, `ROLE_ASSIGN`, `PLATFORM_ROLE_MANAGE`; scope triggers. See [Roles and permissions](#roles-and-permissions-v13) |
+| `V14__role_management` | Role management API: `roles.id` (uuid, referenced by audit entries), `EMERGENCY_RESPOND` becomes a guard app permission (removed from the Security Admin / Security Manager templates, module `EMERGENCY_ALERTS` dropped), index `society_memberships (society_id, role_code, status)` |
+| `V15__fine_grained_permissions` | One permission per operation: the coarse `*_MANAGE` codes of residents, domestic help, vehicles, guards, bills, complaints and notices become view / create / edit / delete / approve / assign codes, plus `AMENITY_VIEW` / `AMENITY_APPROVE`, `PARKING_PAYMENT_RECORD` and `REPORT_EXPORT`. Roles keep their access (each old grant becomes all of its replacements); the Accountant template no longer waives bills; the Read-Only Admin and Auditor templates see more modules. Mapping in the migration header; operations per permission in `docs/api-contracts.md` ("Permissions") |
+
+New changes always go into a new `V<next>__...` file; applied migrations are never edited.
 
 ## Entity relationship diagram
 
@@ -142,6 +146,34 @@ erDiagram
 * `BEFORE UPDATE` triggers make `visitor_events`, `delivery_events`, `complaint_status_history` and `audit_logs`
   append-only.
 * Timestamps are `timestamptz` (UTC); "today" is computed in the society's `time_zone`.
+* **RBAC scope triggers (V13)**: `role_permissions` refuses a platform permission on a non-platform role and a
+  resident-app / guard-app permission on any other role type; `society_memberships` refuses a platform role and a
+  custom role of another society.
+
+## Roles and permissions (V13)
+
+Role codes are data; permission codes are fixed in `com.mygateapp.security.Permission` and checked by the services
+(`AccessService.require`). Grants are read from `role_permissions` into `RolePermissionRegistry`.
+
+| Column | Meaning |
+| --- | --- |
+| `roles.base_type` | How the role behaves in code: `PLATFORM` (SUPER_ADMIN, held in `user_roles`), `ADMIN` (dashboard staff), `GUARD` (needs a `security_guards` row), `RESIDENT` (needs a `flat_memberships` row; owner / tenant is `occupancy_type`) |
+| `roles.society_id` | `NULL` = global template managed by the platform; set = custom role of that society (always `ADMIN`, never `is_system`) |
+| `roles.is_system` | Predefined role: cannot be deleted. Templates are edited by the platform; the four built-in roles (`SUPER_ADMIN`, `SOCIETY_ADMIN`, `RESIDENT`, `GUARD`) are not editable through the API |
+| `roles.id` | Surrogate uuid (V14) so audit entries (`audit_logs.entity_id`) can point at a role; `code` stays the key |
+| `permissions.module_code`, `action` | Cell of the role-permission matrix: module (row) × `VIEW`/`CREATE`/`EDIT`/`DELETE`/`APPROVE`/`EXPORT`/`ASSIGN`/`MANAGE` (column); one permission per cell |
+| `permissions.scope` | `PLATFORM`, `SOCIETY`, or `RESIDENT_APP` / `GUARD_APP` (action `USE`, listed outside the matrix) |
+
+Predefined roles: Super Admin, Society Admin, Community Admin, Society Manager, President / Chairman, Secretary,
+Treasurer, Accountant, Auditor, Society Security Admin, Security Manager, Helpdesk Manager, Facility Manager,
+Utility Manager, Read-Only Admin, Security Guard, Resident (Owner / Tenant). Family members, domestic help, vendors
+and service providers have no login, so they have no role. Since V15 each module has one permission per operation
+(view, create, edit, delete, approve, export, assign, manage), so templates and custom roles can separate, for example,
+recording payments (`BILL_PAYMENT_RECORD`) from approving write-offs (`BILL_WAIVE`).
+
+Society Admins hold every `SOCIETY` permission (checked by `RbacCatalogIT`), because a role can only be handed out by
+someone holding all of its permissions; that is why V14 moved `EMERGENCY_RESPOND` (usable only in the guard app) out of
+the staff templates. Roles are managed through the API in `docs/api-contracts.md` ("Roles and permissions").
 
 ## Soft deletion
 

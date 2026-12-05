@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Towers & flats", description = "Society structure: towers, optional wings, floors and flats")
 public class FlatController {
 
-    private static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final FlatService flatService;
 

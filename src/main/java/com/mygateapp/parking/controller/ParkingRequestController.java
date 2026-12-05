@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Parking requests", description = "Additional slots, temporary and paid permits, visitor parking; approvals")
 public class ParkingRequestController {
 
-    private static final String RESIDENTS_AND_ADMINS = "hasAnyRole('RESIDENT','SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String RESIDENTS_AND_ADMINS = "hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final ParkingRequestService requests;
 

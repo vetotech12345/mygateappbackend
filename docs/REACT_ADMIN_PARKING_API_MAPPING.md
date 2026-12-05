@@ -5,6 +5,11 @@ screens yet. This document maps the screens the society admin needs to the backe
 changes the admin app needs. Full contract: [PARKING_API_CONTRACTS.md](PARKING_API_CONTRACTS.md). Nothing in the
 React project was changed.
 
+> Permission codes follow V15: `VEHICLE_MANAGE` became `VEHICLE_VIEW` / `VEHICLE_CREATE` / `VEHICLE_EDIT` /
+> `VEHICLE_APPROVE`, `GUARD_MANAGE` became `GUARD_VIEW` / `GUARD_CREATE` / `GUARD_EDIT` / `GUARD_ASSIGN`, and recording
+> parking payments moved from `PARKING_PAYMENT_MANAGE` to `PARKING_PAYMENT_RECORD` (see `docs/api-contracts.md`,
+> "Permissions").
+
 Conventions match the existing admin code: `api` axios instance (`src/services/apiClient.ts`), `X-Society-Id` from
 the society switcher, `Page<T>` (`src/types/api.ts`), `ApiErrorBody` → form errors (`serverErrors.ts`). Money comes
 as `{ amount: "120.00", currency: "INR" }` strings — format, never compute.
@@ -15,7 +20,7 @@ as `{ amount: "120.00", currency: "INR" }` strings — format, never compute.
 | --- | --- | --- |
 | `src/features/guards/types.ts`, `src/features/guards/schemas.ts`, `src/types/labels.ts` | Add `'VEHICLE_ENTRY'` to `GuardPermission`, `ALL_GUARD_PERMISSIONS`, the `z.enum` in `schemas.ts` and `GUARD_PERMISSION_LABELS` (label "Vehicles & parking") | Current behaviour (found by reading the code, not run): the guard list and detail show an **empty badge** for `VEHICLE_ENTRY`; the **Edit guard form of a guard that has it cannot be saved** (the zod enum allows only three values); guards **created from React never get it** (the create form sends an explicit three-toggle list, which overrides the backend default of all toggles) |
 | `src/types/labels.ts` | Add `PARKING_UPDATE` to `NOTIFICATION_TYPE_LABELS` | Parking notifications currently show without a type label (no crash) |
-| `src/utils/permissions.ts` | Add the V9 society-admin permissions to `SOCIETY_ADMIN_PERMISSIONS`: `PARKING_VIEW`, `PARKING_SETTINGS_MANAGE`, `PARKING_INVENTORY_MANAGE`, `PARKING_ALLOCATION_MANAGE`, `VEHICLE_MANAGE`, `PARKING_RATE_MANAGE`, `PARKING_PAYMENT_MANAGE`, `PARKING_LOG_VIEW`, `PARKING_REPORT_VIEW` | Navigation gating (UI hint only; the backend checks every call) |
+| `src/utils/permissions.ts` | Add the V9 society-admin permissions to `SOCIETY_ADMIN_PERMISSIONS`: `PARKING_VIEW`, `PARKING_SETTINGS_MANAGE`, `PARKING_INVENTORY_MANAGE`, `PARKING_ALLOCATION_MANAGE`, `VEHICLE_VIEW`, `VEHICLE_CREATE`, `VEHICLE_EDIT`, `VEHICLE_APPROVE`, `PARKING_RATE_MANAGE`, `PARKING_PAYMENT_RECORD`, `PARKING_PAYMENT_MANAGE`, `PARKING_LOG_VIEW`, `PARKING_REPORT_VIEW` | Navigation gating (UI hint only; the backend checks every call) |
 | `src/features/notifications/links.ts` | Route `PARKING_UPDATE` by `referenceType` (`VEHICLE`, `PARKING_REQUEST`, `PARKING_ALLOCATION`, `PARKING_PERMIT`, `PARKING_SESSION`, `PARKING_PAYMENT`) | Admins receive "vehicle waiting for approval", "parking request", "emergency entry" notifications |
 | `src/components/layout/navigation.ts` | New "Parking" section (below) | |
 | CORS | none | Already allowed via `CORS_ALLOWED_ORIGINS` |
@@ -26,16 +31,16 @@ as `{ amount: "120.00", currency: "INR" }` strings — format, never compute.
 | --- | --- | --- |
 | **Parking settings** (`/society/parking/settings`) | `PARKING_SETTINGS_MANAGE` | `GET` / `PUT /societies/{societyId}/parking/settings` (full replacement; response includes read-only `capacity`) |
 | **Areas & slots** (`/society/parking/areas`, `/areas/:id`) | `PARKING_INVENTORY_MANAGE` | `GET /parking/areas?includeInactive=true`, `POST /parking/areas`, `PATCH /parking/areas/{id}`; `GET /parking/slots?areaId&usage&operationalStatus&vehicleType&q&page&size`, `POST /parking/slots`, `POST /parking/slots/bulk`, `PATCH /parking/slots/{id}` (reserve = `usage: RESERVED`; out of service = `operationalStatus: OUT_OF_SERVICE` + reason) |
-| **Vehicles** (`/society/parking/vehicles`) — approval queue | `VEHICLE_MANAGE` | `GET /vehicles?status=PENDING&category&flatId&q&active&page&size&sort`, `GET /vehicles/{id}`, `POST /vehicles/{id}/approve` `{remarks?}`, `/reject` `{remarks}`, `/suspend` `{remarks}`, `PATCH /vehicles/{id}` |
-| **Society vehicles** (society, staff, service, emergency) | `VEHICLE_MANAGE` | `POST /vehicles` `{registrationNumber, vehicleType, category, ownerName, make, model, color, numberFormat?}` (approved immediately), then **Issue permit** |
+| **Vehicles** (`/society/parking/vehicles`) — approval queue | `VEHICLE_VIEW`; decisions `VEHICLE_APPROVE`; `PATCH` `VEHICLE_EDIT` | `GET /vehicles?status=PENDING&category&flatId&q&active&page&size&sort`, `GET /vehicles/{id}`, `POST /vehicles/{id}/approve` `{remarks?}`, `/reject` `{remarks}`, `/suspend` `{remarks}`, `PATCH /vehicles/{id}` |
+| **Society vehicles** (society, staff, service, emergency) | `VEHICLE_CREATE` | `POST /vehicles` `{registrationNumber, vehicleType, category, ownerName, make, model, color, numberFormat?}` (approved immediately when the caller holds `VEHICLE_APPROVE`, otherwise pending), then **Issue permit** |
 | **Requests** (`/society/parking/requests`) | `PARKING_ALLOCATION_MANAGE` | `GET /parking/requests?status=PENDING&type`, `GET /parking/visitor-requests?status`, `POST /parking/requests/{id}/approve` `{slotId?, remarks?}`, `/reject` `{remarks}`. Show `quote` for `PAID_PERMIT` (the permit waits for payment) |
 | **Allocations** (`/society/parking/allocations`) | `PARKING_ALLOCATION_MANAGE` | `GET /parking/allocations?status&type&flatId&slotId&vehicleId`, `POST /parking/allocations`, `PATCH /parking/allocations/{id}` (extend, change vehicle, suspend/resume, `REVOKED` = cancel), `POST /parking/allocations/{id}/transfer` |
 | **Permits** (`/society/parking/permits`) | `PARKING_ALLOCATION_MANAGE` | `GET /parking/permits?status&type&q`, `POST /parking/permits`, `POST /parking/permits/{id}/revoke` `{reason}` |
 | **Gate log / sessions** (`/society/parking/sessions`) | `PARKING_LOG_VIEW` | `GET /parking/sessions?scope=ACTIVE\|OVERSTAY\|HISTORY&category&q&paid&from&to`, `GET /parking/sessions/{id}` (timeline in `history`), `POST /parking/sessions/{id}/cancel` `{reason}` (correct a wrong entry), `GET /parking/vehicles/search?q&by` |
 | **Rates** (`/society/parking/rates`) | `PARKING_RATE_MANAGE` | `GET /parking/rates?includeInactive=true`, `POST /parking/rates`, `PATCH /parking/rates/{id}` (running sessions keep their price), `POST /parking/quotes` (preview) |
-| **Payments** (`/society/parking/payments`) | `PARKING_PAYMENT_MANAGE` | `GET /parking/payments?status&purpose&sessionId&permitId&from&to`, `GET /parking/payments/{id}` (receipt + history), `POST /parking/payments/manual`, `/{id}/confirm` `{method, reference}`, `/{id}/fail` `{reason}`, `/{id}/refund` `{reason}`, `POST /parking/payments/waivers` `{sessionId \| permitId, reason}`, `GET /parking/receipts/{id}` |
+| **Payments** (`/society/parking/payments`) | `PARKING_LOG_VIEW`; manual, confirm, fail `PARKING_PAYMENT_RECORD`; refund, waive `PARKING_PAYMENT_MANAGE` | `GET /parking/payments?status&purpose&sessionId&permitId&from&to`, `GET /parking/payments/{id}` (receipt + history), `POST /parking/payments/manual`, `/{id}/confirm` `{method, reference}`, `/{id}/fail` `{reason}`, `/{id}/refund` `{reason}`, `POST /parking/payments/waivers` `{sessionId \| permitId, reason}`, `GET /parking/receipts/{id}` |
 | **Parking reports** (`/society/parking/reports`) | `PARKING_REPORT_VIEW` | `GET /parking/reports/overview`, `/occupancy`, `/sessions?from&to&category&status&page&size`, `/revenue?from&to` (local dates; reuse `DateRangeFilter`) |
-| **Guard form** (existing) | `GUARD_MANAGE` | `VEHICLE_ENTRY` checkbox (see §1) |
+| **Guard form** (existing) | `GUARD_EDIT` | `VEHICLE_ENTRY` checkbox (see §1) |
 | **Audit log** (existing) | `AUDIT_VIEW` | New actions: `VEHICLE_*`, `PARKING_AREA_*`, `PARKING_SLOT*`, `PARKING_ALLOCATION_*`, `PARKING_PERMIT_*`, `PARKING_REQUEST_*`, `VISITOR_PARKING_REQUESTED`, `PARKING_ENTRY`, `PARKING_ENTRY_OVERRIDE`, `PARKING_EXIT`, `PARKING_SESSION_CANCELLED`, `PARKING_RATE_*`, `PARKING_PAYMENT_*`, `PARKING_SETTINGS_UPDATED` |
 
 Super admins use the same screens with a society selected (`X-Society-Id`); without it the backend answers

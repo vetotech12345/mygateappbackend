@@ -83,6 +83,8 @@ jobs:
           python3 scripts/security/tenant_attack.py openapi.json
       - name: Same-society access report
         run: python3 scripts/security/intra_attack.py openapi.json
+      - name: Role attack (read-only staff, role escalation; fails on any violation)
+        run: node scripts/security/role_attack.mjs openapi.json
       - if: failure()
         run: tail -200 backend.log
 

@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/societies")
 @Tag(name = "Societies", description = "Society management (platform admins) and society configuration (society admins)")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','SOCIETY_ADMIN')")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','SOCIETY_STAFF')")
 public class SocietyController {
 
     private final SocietyService societyService;

@@ -42,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Amenity bookings. Residents book a listed slot for their flat and cancel it before the amenity's cutoff; the society
- * office (AMENITY_MANAGE) sees every booking and confirms or rejects the pending ones. Contract: Flutter
+ * office sees every booking (AMENITY_VIEW) and confirms or rejects the pending ones (AMENITY_APPROVE). Contract: Flutter
  * {@code docs/AMENITY_BILLING_API.md} "Amenities".
  */
 @Service
@@ -226,7 +226,7 @@ public class AmenityBookingService {
 
     /** Null for the society office (every flat), else the caller's flats in the society. */
     private Collection<UUID> visibleFlats(UUID societyId) {
-        if (access.hasPermission(societyId, Permission.AMENITY_MANAGE)) {
+        if (access.hasPermission(societyId, Permission.AMENITY_VIEW)) {
             return null;
         }
         access.require(societyId, Permission.AMENITY_BOOK);
@@ -235,7 +235,7 @@ public class AmenityBookingService {
 
     private void requireVisible(AmenityBooking booking) {
         access.ensureInScope(booking.getSocietyId(), ErrorCode.AMENITY_BOOKING_NOT_FOUND);
-        if (access.hasPermission(booking.getSocietyId(), Permission.AMENITY_MANAGE)) {
+        if (access.hasPermission(booking.getSocietyId(), Permission.AMENITY_VIEW)) {
             return;
         }
         if (!access.isResidentOf(booking.getFlat().getId())) {
@@ -253,7 +253,7 @@ public class AmenityBookingService {
 
     private AmenityBooking lockPendingForOffice(UUID id) {
         AmenityBooking booking = lock(id);
-        access.require(booking.getSocietyId(), Permission.AMENITY_MANAGE);
+        access.require(booking.getSocietyId(), Permission.AMENITY_APPROVE);
         if (booking.getStatus() != AmenityBooking.Status.PENDING) {
             throw new ApiException(ErrorCode.AMENITY_BOOKING_NOT_PENDING);
         }

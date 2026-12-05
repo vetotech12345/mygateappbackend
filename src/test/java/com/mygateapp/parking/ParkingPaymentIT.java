@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.mygateapp.society.entity.SocietyMembership;
 import com.mygateapp.support.World;
+import com.mygateapp.users.enums.UserStatus;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -186,6 +188,46 @@ class ParkingPaymentIT extends ParkingTestSupport {
         assertThat(text(revenue, "refunded.amount")).isEqualTo("35.40");
         assertThat(text(revenue, "net.amount")).isEqualTo("0.00");
         assertThat(text(revenue, "waived.amount")).isEqualTo("35.40");
+    }
+
+    @Test
+    void accountantsRecordPaymentsButOnlyTreasurersRefundOrWaive() throws Exception {
+        putSettings(w, Map.of("paidParkingEnabled", true, "externalPaidParkingAllowed", true,
+                "paymentRequiredBeforeExit", false));
+        String accountant = staff("ACCOUNTANT", "Asha Accountant");
+        String treasurer = staff("TREASURER", "Tara Treasurer");
+        String readOnly = staff("READ_ONLY_ADMIN", "Rohit Readonly");
+        String sessionId = startPaidSession("MH01PD5555").get("id").asString();
+        clock.advance(Duration.ofMinutes(50));
+        close(w.guardToken(), sessionId);
+        String paymentId = sendOk("GET", "/api/v1/parking/payments?status=PENDING&sessionId=" + sessionId, null,
+                w.adminToken()).get("content").get(0).get("id").asString();
+
+        // Recording what the office received is accounting (PARKING_PAYMENT_RECORD); looking is not enough.
+        Map<String, Object> received = Map.of("method", "BANK_TRANSFER", "reference", "UTR0002");
+        send("POST", "/api/v1/parking/payments/" + paymentId + "/confirm", received, readOnly)
+                .andExpect(status().isForbidden());
+        assertThat(text(sendOk("POST", "/api/v1/parking/payments/" + paymentId + "/confirm", received, accountant),
+                "status")).isEqualTo("PAID");
+
+        // Giving money back or writing a charge off is an approval (PARKING_PAYMENT_MANAGE).
+        Map<String, Object> refund = Map.of("reason", "Charged by mistake");
+        send("POST", "/api/v1/parking/payments/" + paymentId + "/refund", refund, accountant)
+                .andExpect(status().isForbidden());
+        assertThat(text(sendOk("POST", "/api/v1/parking/payments/" + paymentId + "/refund", refund, treasurer),
+                "status")).isEqualTo("REFUNDED");
+        Map<String, Object> waiver = Map.of("sessionId", sessionId, "reason", "Goodwill");
+        send("POST", "/api/v1/parking/payments/waivers", waiver, accountant).andExpect(status().isForbidden());
+        assertThat(text(sendOk("POST", "/api/v1/parking/payments/waivers", waiver, treasurer), "status"))
+                .isEqualTo("WAIVED");
+    }
+
+    /** A new person holding {@code role} in the world's society; returns their access token. */
+    private String staff(String role, String name) throws Exception {
+        String mobile = randomMobile();
+        UUID userId = data.user(mobile, name, UserStatus.ACTIVE).getId();
+        data.membership(userId, w.societyId(), role, SocietyMembership.Status.ACTIVE);
+        return accessToken(mobile);
     }
 
     @Test

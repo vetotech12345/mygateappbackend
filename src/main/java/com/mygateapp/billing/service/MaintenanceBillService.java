@@ -39,8 +39,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Maintenance bills. Residents read the bills of their flats (the app is read-only); the society office
- * (BILLING_MANAGE) issues bills, records payments and waives bills. Contract: Flutter
+ * Maintenance bills. Residents read the bills of their flats (the app is read-only); the society office sees every
+ * flat's bills (BILL_VIEW), issues bills (BILL_CREATE), records payments (BILL_PAYMENT_RECORD) and waives bills
+ * (BILL_WAIVE, a financial approval). Contract: Flutter
  * {@code docs/AMENITY_BILLING_API.md} "Maintenance bills".
  */
 @Service
@@ -102,7 +103,7 @@ public class MaintenanceBillService {
     public BillDtos.BillResponse get(UUID id) {
         MaintenanceBill bill = bills.findById(id).orElseThrow(() -> new ApiException(ErrorCode.BILL_NOT_FOUND));
         access.ensureInScope(bill.getSocietyId(), ErrorCode.BILL_NOT_FOUND);
-        if (!access.hasPermission(bill.getSocietyId(), Permission.BILLING_MANAGE)) {
+        if (!access.hasPermission(bill.getSocietyId(), Permission.BILL_VIEW)) {
             if (!access.isResidentOf(bill.getFlat().getId())) {
                 throw new ApiException(ErrorCode.ACCESS_DENIED, "This bill belongs to another flat.");
             }
@@ -115,7 +116,7 @@ public class MaintenanceBillService {
     @Transactional
     public BillDtos.BillResponse issue(BillDtos.IssueBillRequest request) {
         UUID societyId = access.currentSocietyId();
-        access.require(societyId, Permission.BILLING_MANAGE);
+        access.require(societyId, Permission.BILL_CREATE);
         Flat flat = flats.requireFlat(request.flatId());
         if (!flat.getSocietyId().equals(societyId)) {
             throw new ApiException(ErrorCode.FLAT_NOT_FOUND);
@@ -160,7 +161,7 @@ public class MaintenanceBillService {
     /** Society office: record a payment (up to the balance). The bill becomes PARTIALLY_PAID or PAID. */
     @Transactional
     public BillDtos.BillResponse recordPayment(UUID id, BillDtos.RecordPaymentRequest request) {
-        MaintenanceBill bill = lockForOffice(id);
+        MaintenanceBill bill = lockForOffice(id, Permission.BILL_PAYMENT_RECORD);
         BigDecimal amount = Money.scale(request.amount());
         if (amount.compareTo(bill.balance()) > 0) {
             throw ApiException.field("amount", "The amount is more than the balance of " + rupees(bill.balance()) + ".");
@@ -185,10 +186,10 @@ public class MaintenanceBillService {
         return toResponse(bill);
     }
 
-    /** Society office: waive what is left of the bill. */
+    /** Society office: waive what is left of the bill. A financial approval (BILL_WAIVE), not bookkeeping. */
     @Transactional
     public BillDtos.BillResponse waive(UUID id, BillDtos.WaiveRequest request) {
-        MaintenanceBill bill = lockForOffice(id);
+        MaintenanceBill bill = lockForOffice(id, Permission.BILL_WAIVE);
         bill.setStatus(MaintenanceBill.Status.WAIVED);
         String note = request == null ? null : Strings.trimToNull(request.note());
         if (note != null) {
@@ -202,17 +203,17 @@ public class MaintenanceBillService {
 
     /** Null for the society office (every flat), else the caller's flats in the society. */
     private Collection<UUID> visibleFlats(UUID societyId) {
-        if (access.hasPermission(societyId, Permission.BILLING_MANAGE)) {
+        if (access.hasPermission(societyId, Permission.BILL_VIEW)) {
             return null;
         }
         access.require(societyId, Permission.BILL_VIEW_OWN);
         return access.access().flatIdsIn(societyId);
     }
 
-    private MaintenanceBill lockForOffice(UUID id) {
+    private MaintenanceBill lockForOffice(UUID id, Permission permission) {
         MaintenanceBill bill = bills.findByIdForUpdate(id).orElseThrow(() -> new ApiException(ErrorCode.BILL_NOT_FOUND));
         access.ensureInScope(bill.getSocietyId(), ErrorCode.BILL_NOT_FOUND);
-        access.require(bill.getSocietyId(), Permission.BILLING_MANAGE);
+        access.require(bill.getSocietyId(), permission);
         if (bill.getStatus().settled()) {
             throw new ApiException(ErrorCode.BILL_SETTLED, bill.getStatus() == MaintenanceBill.Status.PAID
                     ? "This bill is already paid in full." : "This bill has been waived.");

@@ -30,8 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Vehicles", description = "Vehicle registry: resident, society, staff, service, emergency and paid vehicles")
 public class VehicleController {
 
-    private static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
-    private static final String RESIDENTS_AND_ADMINS = "hasAnyRole('RESIDENT','SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
+    private static final String RESIDENTS_AND_ADMINS = "hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final VehicleService vehicles;
     private final ParkingSessionQueryService queries;
@@ -56,7 +56,7 @@ public class VehicleController {
     }
 
     @GetMapping("/search")
-    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_STAFF','SUPER_ADMIN')")
     @Operation(summary = "Search by vehicle, flat, slot or permit (same as GET /parking/vehicles/search). No contact data.")
     public List<VehicleSearchResult> search(@RequestParam String q, @RequestParam(required = false) SearchField by,
                                             @RequestParam(required = false) Category category) {

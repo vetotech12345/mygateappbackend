@@ -1,8 +1,9 @@
 package com.mygateapp.security;
 
 /**
- * Fine-grained permissions checked in services, always together with a society scope. Role grants come from the
- * {@code role_permissions} table (see V8 migration) via {@link RolePermissionRegistry}.
+ * Permissions checked in services, always together with a society scope. Role grants come from the
+ * {@code role_permissions} table via {@link RolePermissionRegistry}; the {@code permissions} table places every code on
+ * the role-permission matrix (module x action, V13) and V15 split the coarse "manage" codes into one code per operation.
  */
 public enum Permission {
     // Platform
@@ -12,24 +13,81 @@ public enum Permission {
     PLATFORM_STATS_VIEW,
     PLATFORM_SETTINGS_MANAGE,
     PLATFORM_USER_STATUS,
-    // Society administration
+    PLATFORM_ROLE_MANAGE,
+
+    // Society details, structure and parking set-up
     SOCIETY_VIEW,
     SOCIETY_UPDATE,
     STRUCTURE_MANAGE,
+    PARKING_VIEW,
+    PARKING_INVENTORY_MANAGE,
+    PARKING_ALLOCATION_MANAGE,
+    PARKING_SETTINGS_MANAGE,
+
+    // Roles and people
+    ROLE_VIEW,
+    ROLE_ASSIGN,
+    ROLE_MANAGE,
     RESIDENT_VIEW,
-    RESIDENT_MANAGE,
-    GUARD_MANAGE,
-    GATE_MANAGE,
+    RESIDENT_CREATE,
+    RESIDENT_EDIT,
+    /** Ends a residency (move-out). */
+    RESIDENT_DELETE,
+    /** Approves or rejects requests to join a flat; receives "new resident request" notifications. */
+    RESIDENT_APPROVE,
+    STAFF_VIEW,
+    STAFF_CREATE,
+    STAFF_EDIT,
+
+    // Visitors, deliveries and vehicles
     VISITOR_LOG_VIEW,
     DELIVERY_LOG_VIEW,
-    STAFF_VIEW,
-    STAFF_MANAGE,
-    COMPLAINT_MANAGE,
-    NOTICE_MANAGE,
+    PARKING_LOG_VIEW,
+    VEHICLE_VIEW,
+    VEHICLE_CREATE,
+    VEHICLE_EDIT,
+    /** Approves, rejects and suspends vehicle registrations; receives the approval notifications. */
+    VEHICLE_APPROVE,
+
+    // Security
+    GATE_MANAGE,
+    GUARD_VIEW,
+    GUARD_CREATE,
+    GUARD_EDIT,
+    GUARD_ASSIGN,
+
+    // Finance
+    BILL_VIEW,
+    BILL_CREATE,
+    BILL_PAYMENT_RECORD,
+    /** Waiving a bill is a financial approval. */
+    BILL_WAIVE,
+    PARKING_PAYMENT_RECORD,
+    /** Refunds and waivers of parking charges (financial approvals). */
+    PARKING_PAYMENT_MANAGE,
+    PARKING_RATE_MANAGE,
+
+    // Helpdesk, facilities and communication
+    COMPLAINT_VIEW,
+    COMPLAINT_EDIT,
+    COMPLAINT_ASSIGN,
+    AMENITY_VIEW,
+    AMENITY_APPROVE,
+    AMENITY_MANAGE,
     NOTICE_READ,
+    NOTICE_CREATE,
+    NOTICE_EDIT,
+    NOTICE_DELETE,
+    NOTICE_PUBLISH,
+
+    // Reports
     REPORT_VIEW,
+    /** CSV downloads in the dashboard, built from data the caller may already read. */
+    REPORT_EXPORT,
+    PARKING_REPORT_VIEW,
     AUDIT_VIEW,
-    // Resident
+
+    // Resident app (own flat only)
     FLAT_VIEW_OWN,
     RESIDENT_REQUEST,
     FAMILY_MANAGE,
@@ -41,34 +99,21 @@ public enum Permission {
     STAFF_VIEW_OWN,
     COMPLAINT_CREATE,
     COMPLAINT_VIEW_OWN,
-    // Guard
-    GATE_VISITOR_OPERATE,
-    GATE_DELIVERY_OPERATE,
-    GATE_STAFF_OPERATE,
-    GATE_LOG_VIEW,
-    // Vehicles and parking (V9)
-    PARKING_VIEW,
-    PARKING_SETTINGS_MANAGE,
-    PARKING_INVENTORY_MANAGE,
-    PARKING_ALLOCATION_MANAGE,
-    VEHICLE_MANAGE,
-    PARKING_RATE_MANAGE,
-    PARKING_PAYMENT_MANAGE,
-    PARKING_LOG_VIEW,
-    PARKING_REPORT_VIEW,
     VEHICLE_REGISTER_OWN,
     PARKING_REQUEST,
     PARKING_VIEW_OWN,
-    GATE_VEHICLE_OPERATE,
-    // Resident safety and community (V10)
     COMMUNITY_PARTICIPATE,
     GATE_PASS_CREATE,
     KID_PASS_CREATE,
     EMERGENCY_RAISE,
-    EMERGENCY_RESPOND,
-    // Amenities and maintenance bills (V11)
     AMENITY_BOOK,
-    AMENITY_MANAGE,
     BILL_VIEW_OWN,
-    BILLING_MANAGE
+
+    // Guard app (on duty at an assigned gate)
+    GATE_VISITOR_OPERATE,
+    GATE_DELIVERY_OPERATE,
+    GATE_STAFF_OPERATE,
+    GATE_VEHICLE_OPERATE,
+    GATE_LOG_VIEW,
+    EMERGENCY_RESPOND
 }

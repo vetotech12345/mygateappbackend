@@ -30,8 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Parking inventory", description = "Society parking settings, configuration, areas, slots and availability")
 public class ParkingInventoryController {
 
-    static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
-    static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_ADMIN','SUPER_ADMIN')";
+    static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
+    static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final ParkingInventoryService inventory;
     private final ParkingSettingsService settings;
@@ -96,7 +96,7 @@ public class ParkingInventoryController {
     // ------------------------------------------------------------------ slots
 
     @GetMapping("/api/v1/parking/slots")
-    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_STAFF','SUPER_ADMIN')")
     @Operation(summary = "Slots with live status (AVAILABLE, OCCUPIED, RESERVED, BLOCKED) and the separate allocated / "
             + "occupied / reserved / operational flags. With areaId the default page holds the whole area (max 500).")
     public PageResponse<ParkingDtos.SlotResponse> slots(@RequestParam(required = false) UUID areaId,
@@ -110,7 +110,7 @@ public class ParkingInventoryController {
     }
 
     @GetMapping("/api/v1/parking/slots/{id}")
-    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_STAFF','SUPER_ADMIN')")
     public ParkingDtos.SlotResponse slot(@PathVariable UUID id) {
         return inventory.getSlot(id);
     }

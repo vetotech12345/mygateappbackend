@@ -291,7 +291,7 @@ public class ParkingSessionQueryService {
     @Transactional(readOnly = true)
     public List<VehicleSearchResult> search(String q, SearchField by, Category category) {
         UUID societyId = access.societyId();
-        if (!access.core().hasPermission(societyId, Permission.VEHICLE_MANAGE)
+        if (!access.core().hasPermission(societyId, Permission.VEHICLE_VIEW)
                 && !access.core().hasPermission(societyId, Permission.PARKING_LOG_VIEW)) {
             access.requireVehicleGuard();
         }

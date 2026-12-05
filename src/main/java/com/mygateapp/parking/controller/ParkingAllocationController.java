@@ -54,7 +54,7 @@ public class ParkingAllocationController {
     }
 
     @GetMapping("/api/v1/parking/allocations/{id}")
-    @PreAuthorize("hasAnyRole('RESIDENT','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')")
     public ParkingDtos.AllocationResponse get(@PathVariable UUID id) {
         return allocations.get(id);
     }

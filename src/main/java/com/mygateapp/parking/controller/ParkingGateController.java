@@ -90,7 +90,7 @@ public class ParkingGateController {
     }
 
     @GetMapping("/api/v1/parking/vehicles/search")
-    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_STAFF','SUPER_ADMIN')")
     @Operation(summary = "Search by VEHICLE (default), FLAT, SLOT or PERMIT; q ≥ 2 characters. Owners are role labels; "
             + "no contact data")
     public List<ParkingDtos.VehicleSearchResult> search(@RequestParam String q, @RequestParam(required = false) SearchField by,
@@ -99,7 +99,7 @@ public class ParkingGateController {
     }
 
     @GetMapping("/api/v1/guards/parking/dashboard")
-    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('GUARD','SOCIETY_STAFF','SUPER_ADMIN')")
     @Operation(summary = "Vehicles inside, today's entries/exits, waiting visitor vehicles, overstays, area availability")
     public ParkingDtos.GuardParkingDashboard guardDashboard() {
         return queries.guardDashboard();

@@ -20,7 +20,12 @@ public record UserAccess(
         List<FlatAccess> flats,
         List<GuardAccess> guards) {
 
-    public record Membership(UUID societyId, Role role, Instant since) {
+    /** One active role held in one society. {@code roleCode} is a system role name or a template / custom role code. */
+    public record Membership(UUID societyId, String roleCode, RoleType type, Instant since) {
+
+        public boolean is(Role role) {
+            return roleCode.equals(role.name());
+        }
     }
 
     public record FlatAccess(UUID flatMembershipId, UUID flatId, UUID societyId, UUID towerId, String occupancy, boolean primary) {
@@ -29,14 +34,20 @@ public record UserAccess(
     public record GuardAccess(UUID guardId, UUID societyId, UUID gateId, boolean onDuty, Set<GuardPermission> permissions) {
     }
 
-    private static final List<Role> CONTEXT_PRECEDENCE = List.of(Role.RESIDENT, Role.GUARD, Role.SOCIETY_ADMIN);
+    private static final List<RoleType> CONTEXT_PRECEDENCE = List.of(RoleType.RESIDENT, RoleType.GUARD, RoleType.ADMIN);
 
     public boolean hasRole(UUID societyId, Role role) {
-        return memberships.stream().anyMatch(m -> m.societyId().equals(societyId) && m.role() == role);
+        return memberships.stream().anyMatch(m -> m.societyId().equals(societyId) && m.is(role));
     }
 
     public boolean hasRoleAnywhere(Role role) {
-        return (role == Role.SUPER_ADMIN && superAdmin) || memberships.stream().anyMatch(m -> m.role() == role);
+        return (role == Role.SUPER_ADMIN && superAdmin) || memberships.stream().anyMatch(m -> m.is(role));
+    }
+
+    /** Societies where the user holds at least one administrative (dashboard) role. */
+    public Set<UUID> adminSocietyIds() {
+        return memberships.stream().filter(m -> m.type() == RoleType.ADMIN).map(Membership::societyId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     public boolean isMemberOf(UUID societyId) {
@@ -63,11 +74,11 @@ public record UserAccess(
         return guards.stream().filter(g -> g.societyId().equals(societyId)).findFirst();
     }
 
-    /** Default society: the first society (oldest membership) by role precedence RESIDENT, GUARD, SOCIETY_ADMIN. */
+    /** Default society: the first society (oldest membership) by role type precedence RESIDENT, GUARD, ADMIN. */
     public Optional<UUID> defaultSocietyId() {
-        for (Role role : CONTEXT_PRECEDENCE) {
+        for (RoleType type : CONTEXT_PRECEDENCE) {
             Optional<UUID> match = memberships.stream()
-                    .filter(m -> m.role() == role)
+                    .filter(m -> m.type() == type)
                     .min(Comparator.comparing(Membership::since))
                     .map(Membership::societyId);
             if (match.isPresent()) {

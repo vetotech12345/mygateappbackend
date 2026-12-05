@@ -29,8 +29,8 @@ import org.springframework.web.multipart.MultipartFile;
 @Tag(name = "Notices", description = "Society announcements: admin publishing, member reading and read receipts")
 public class NoticeController {
 
-    private static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
-    private static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
+    private static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final NoticeService noticeService;
 

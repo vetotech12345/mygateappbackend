@@ -1,12 +1,14 @@
 package com.mygateapp.complaints.controller;
 
 import com.mygateapp.common.dto.PageResponse;
+import com.mygateapp.common.dto.Refs;
 import com.mygateapp.complaints.dto.ComplaintDtos;
 import com.mygateapp.complaints.entity.Complaint;
 import com.mygateapp.complaints.service.ComplaintService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -27,7 +29,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping("/api/v1/complaints")
 @Tag(name = "Complaints", description = "Resident complaints, admin handling, status history and comments")
-@PreAuthorize("hasAnyRole('RESIDENT','SOCIETY_ADMIN','SUPER_ADMIN')")
+@PreAuthorize("hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')")
 public class ComplaintController {
 
     private final ComplaintService complaintService;
@@ -46,6 +48,13 @@ public class ComplaintController {
                                                               @RequestParam(required = false) Integer size,
                                                               @RequestParam(required = false) String sort) {
         return complaintService.list(status, category, flatId, q, page, size, sort);
+    }
+
+    @GetMapping("/assignees")
+    @Operation(summary = "Who a complaint can be assigned to: the society's active staff holding COMPLAINT_EDIT, by name. "
+            + "Needs COMPLAINT_ASSIGN")
+    public List<Refs.UserRef> assignees() {
+        return complaintService.assignees();
     }
 
     @GetMapping("/{id}")

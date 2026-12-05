@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Guards & gates", description = "Security guards, gate assignments, shifts and gates")
 public class GuardController {
 
-    private static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final GuardService guardService;
     private final GateService gateService;

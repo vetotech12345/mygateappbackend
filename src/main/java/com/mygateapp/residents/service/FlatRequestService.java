@@ -20,10 +20,8 @@ import com.mygateapp.residents.entity.ResidenceDocument;
 import com.mygateapp.residents.repository.FlatMembershipRepository;
 import com.mygateapp.residents.repository.ResidenceDocumentRepository;
 import com.mygateapp.security.AccessService;
-import com.mygateapp.security.Role;
+import com.mygateapp.security.Permission;
 import com.mygateapp.society.entity.Society;
-import com.mygateapp.society.entity.SocietyMembership;
-import com.mygateapp.society.repository.SocietyMembershipRepository;
 import com.mygateapp.society.repository.SocietyRepository;
 import com.mygateapp.users.entity.User;
 import com.mygateapp.users.repository.UserRepository;
@@ -65,7 +63,6 @@ public class FlatRequestService {
     private final ResidenceDocumentRepository documents;
     private final FlatRepository flats;
     private final SocietyRepository societies;
-    private final SocietyMembershipRepository societyMemberships;
     private final UserRepository users;
     private final ResidentService residents;
     private final FileService files;
@@ -76,14 +73,13 @@ public class FlatRequestService {
 
     public FlatRequestService(FlatMembershipRepository flatMemberships, ResidenceDocumentRepository documents,
                               FlatRepository flats, SocietyRepository societies,
-                              SocietyMembershipRepository societyMemberships, UserRepository users,
+                              UserRepository users,
                               ResidentService residents, FileService files, NotificationService notifications,
                               AccessService access, AuditService audit, Clock clock) {
         this.flatMemberships = flatMemberships;
         this.documents = documents;
         this.flats = flats;
         this.societies = societies;
-        this.societyMemberships = societyMemberships;
         this.users = users;
         this.residents = residents;
         this.files = files;
@@ -166,8 +162,7 @@ public class FlatRequestService {
                 user.displayName() + " asked to join " + label + " as " + relation.label(),
                 Map.of("flat", label, "relation", relation.name(), "occupancyStatus", request.occupancyStatus().name(),
                         "documents", proof.size()));
-        List<UUID> admins = societyMemberships.findBySocietyIdAndRoleAndStatus(society.getId(), Role.SOCIETY_ADMIN,
-                SocietyMembership.Status.ACTIVE).stream().map(SocietyMembership::getUserId).toList();
+        List<UUID> admins = access.userIdsWithPermission(society.getId(), Permission.RESIDENT_APPROVE);
         notifications.notifyUsers(admins, society.getId(), NotificationType.GENERAL, "New resident request",
                 adminSummary(user, label, membership, proof.size()), null, null);
         return toResponse(membership, society, residents.documentsOf(membership.getId()));

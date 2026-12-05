@@ -558,7 +558,7 @@ public class ParkingGateService {
                 ParkingAllocationService.details("slot", slot == null ? null : slot.getSlotNumber(),
                         "verificationId", v.getId(), "paid", plan != null, "overrideReason", override ? overrideReason : null));
         if (override) {
-            support.notifyAdmins(societyId, "Emergency entry recorded",
+            support.notifyAdmins(societyId, Permission.VEHICLE_APPROVE, "Emergency entry recorded",
                     number + " entered under an emergency override. Review the gate log.",
                     Notification.ReferenceType.PARKING_SESSION, session.getId());
         }

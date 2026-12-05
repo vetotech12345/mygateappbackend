@@ -30,8 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class AmenityController {
 
     private static final String RESIDENT = "hasRole('RESIDENT')";
-    private static final String ADMIN = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
-    private static final String RESIDENT_OR_ADMIN = "hasAnyRole('RESIDENT','SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMIN = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
+    private static final String RESIDENT_OR_ADMIN = "hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final AmenityService amenities;
     private final AmenityBookingService bookings;

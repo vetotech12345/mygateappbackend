@@ -49,7 +49,7 @@ public class MySocietyController {
     }
 
     @GetMapping("/api/v1/societies/my")
-    @PreAuthorize("hasAnyRole('RESIDENT','GUARD','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')")
     @Operation(summary = "The caller's current society with towers and wings (residents, guards, admins)")
     @Transactional(readOnly = true)
     public MySocietyResponse mySociety() {

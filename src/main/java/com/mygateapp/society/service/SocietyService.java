@@ -7,6 +7,7 @@ import com.mygateapp.common.dto.PageResponse;
 import com.mygateapp.deliveries.enums.DeliveryCategory;
 import com.mygateapp.exception.ApiException;
 import com.mygateapp.exception.ErrorCode;
+import com.mygateapp.rbac.service.SocietyAdminGuard;
 import com.mygateapp.security.AccessService;
 import com.mygateapp.security.Permission;
 import com.mygateapp.security.Role;
@@ -52,10 +53,11 @@ public class SocietyService {
     private final UserService userService;
     private final AccessService access;
     private final AuditService audit;
+    private final SocietyAdminGuard adminGuard;
 
     public SocietyService(SocietyRepository societies, SocietySettingsRepository settingsRepository,
                           SocietyMembershipRepository memberships, UserRepository users, UserService userService,
-                          AccessService access, AuditService audit) {
+                          AccessService access, AuditService audit, SocietyAdminGuard adminGuard) {
         this.societies = societies;
         this.settingsRepository = settingsRepository;
         this.memberships = memberships;
@@ -63,6 +65,7 @@ public class SocietyService {
         this.userService = userService;
         this.access = access;
         this.audit = audit;
+        this.adminGuard = adminGuard;
     }
 
     // ------------------------------------------------------------------ societies
@@ -109,10 +112,7 @@ public class SocietyService {
         if (current.superAdmin()) {
             result = societies.search(status, like, pageable);
         } else {
-            List<UUID> ids = current.memberships().stream()
-                    .filter(m -> m.role() == Role.SOCIETY_ADMIN)
-                    .map(UserAccess.Membership::societyId)
-                    .toList();
+            List<UUID> ids = List.copyOf(current.adminSocietyIds());
             if (ids.isEmpty()) {
                 return PageResponse.of(List.of(), pageable.getPageNumber(), pageable.getPageSize(), 0);
             }
@@ -251,6 +251,9 @@ public class SocietyService {
                     created.setRole(Role.SOCIETY_ADMIN);
                     return created;
                 });
+        if (membership.getStatus() != SocietyMembership.Status.ACTIVE) {
+            membership.setAssignedBy(access.currentUserId());
+        }
         membership.setStatus(SocietyMembership.Status.ACTIVE);
         memberships.save(membership);
         audit.record(societyId, "SOCIETY_ADMIN_ADDED", "USER", user.getId(),
@@ -265,6 +268,9 @@ public class SocietyService {
         requireSociety(societyId);
         SocietyMembership membership = memberships.findBySocietyIdAndUserIdAndRole(societyId, userId, Role.SOCIETY_ADMIN)
                 .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, "This user is not an administrator of the society."));
+        if (membership.getStatus() == SocietyMembership.Status.ACTIVE) {
+            adminGuard.ensureAnotherAdmin(societyId, userId);
+        }
         membership.setStatus(SocietyMembership.Status.INACTIVE);
         audit.record(societyId, "SOCIETY_ADMIN_REMOVED", "USER", userId, "Society administrator removed", Map.of());
     }

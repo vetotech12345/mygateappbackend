@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Dashboards & reports", description = "Resident / guard dashboards and activity feeds, admin dashboard and reports")
 public class DashboardController {
 
-    private static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final DashboardService dashboards;
     private final ReportService reports;

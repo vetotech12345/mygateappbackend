@@ -64,9 +64,82 @@ The Flutter `AuthInterceptor` (lib/core/network/auth_interceptor.dart) already i
 * Add the dashboard origin to `CORS_ALLOWED_ORIGINS` (e.g. `http://localhost:5173`).
 * Admin users sign in with the same OTP flow (`9876500100` in dev). `GET /users/me` returns `role: SOCIETY_ADMIN`,
   `roles` and `memberships` (society id + name) to build a society switcher; send `X-Society-Id` or `societyId`.
+* Staff roles (V13): besides `SOCIETY_ADMIN`, a user may hold administrative roles such as `TREASURER`,
+  `HELPDESK_MANAGER` or a society's custom role. `memberships[]` carries `role` (code), `roleName` and `roleType`
+  (`PLATFORM`/`ADMIN`/`GUARD`/`RESIDENT`); any `ADMIN`-type membership may use the dashboard. Build menus and buttons
+  from the permissions in `/users/me`, never from role names:
+  * `platformPermissions` — super admin grants, valid in every society (empty for everyone else);
+  * `societyPermissions` — `{ "<societyId>": ["BILL_VIEW", "BILL_CREATE", …] }`, the union of the user's active roles
+    there.
+
+  Effective permissions in society S = `platformPermissions ∪ societyPermissions[S]`. They only hide UI; every request
+  is still authorised by the backend (403 / 404). Which permission guards which operation: [Permissions](#permissions).
+* Role screens (list, create / edit with the permission matrix, details, members, a person's roles and permissions) use
+  the "Roles and permissions" endpoints below; the audit page filters `entityType=ROLE`.
 * Admin endpoints: societies, settings, towers/flats (bulk create), residents (search/approve/end/transfer), guards and
   gates, domestic staff, complaints (status, comments, assignment), notices (draft/publish/attachments), dashboards,
   reports and the audit log. Platform admins additionally use `/platform/*` and society/admin management.
+
+## Permissions
+
+Every dashboard operation is checked in the service against the caller's permissions in that society
+(`AccessService.require`); route gates only admit the role type. Since V15 there is one permission per operation, so a
+role can, for example, see bills without issuing them, record payments without waiving them, or answer complaints
+without assigning them. `GET /permissions` returns the catalogue with descriptions. Society permissions that guard
+operations:
+
+| Module | Permission | Operations |
+| --- | --- | --- |
+| Residents | `RESIDENT_VIEW` | `GET /residents`, `GET /residents/{id}`, the residents and occupancy history of a flat |
+| | `RESIDENT_CREATE` | `POST /residents` (the resident is active at once) |
+| | `RESIDENT_EDIT` | `PUT /residents/{id}`, `POST /residents/{id}/transfer` |
+| | `RESIDENT_DELETE` | `POST /residents/{id}/end` (move-out) |
+| | `RESIDENT_APPROVE` | `POST /residents/{id}/approve` and `/reject`, also for Add Home requests; notified of new requests |
+| Domestic help | `STAFF_VIEW` | The society's domestic help and their attendance |
+| | `STAFF_CREATE` | `POST /domestic-staff`, and the first photo of someone the caller registered |
+| | `STAFF_EDIT` | `PUT /domestic-staff/{id}`, `PATCH /domestic-staff/{id}/status`, `POST /domestic-staff/{id}/photo` |
+| Vehicles | `VEHICLE_VIEW` | `GET /vehicles`, `GET /vehicles/{id}`, vehicle search |
+| | `VEHICLE_CREATE` | `POST /vehicles`: `APPROVED` when the caller also holds `VEHICLE_APPROVE`, otherwise `PENDING` |
+| | `VEHICLE_EDIT` | `PATCH /vehicles/{id}`. Without `VEHICLE_APPROVE`, a new number or type, or switching a vehicle back on, sends it back to `PENDING`; a changed vehicle's allocations and permits are suspended until it is approved again |
+| | `VEHICLE_APPROVE` | `POST /vehicles/{id}/approve`, `/reject`, `/suspend`; notified of vehicles waiting for approval and of emergency entries |
+| Security guards | `GUARD_VIEW` | `GET /guards`, `GET /guards/{id}`, `/activity`, `/assignments` |
+| | `GUARD_CREATE` | `POST /guards`; with a `gateId` it is also an assignment and needs `GUARD_ASSIGN` |
+| | `GUARD_EDIT` | `PUT /guards/{id}` (details and gate permissions), `PATCH /guards/{id}/status` |
+| | `GUARD_ASSIGN` | `POST /guards/{id}/assignments` (gate and shift) |
+| Maintenance bills | `BILL_VIEW` | `GET /maintenance-bills`, `/summary`, `/{id}` for every flat (residents see their own flats with `BILL_VIEW_OWN`) |
+| | `BILL_CREATE` | `POST /maintenance-bills` |
+| | `BILL_PAYMENT_RECORD` | `POST /maintenance-bills/{id}/payments` |
+| | `BILL_WAIVE` | `POST /maintenance-bills/{id}/waive` |
+| Parking payments | `PARKING_PAYMENT_RECORD` | `POST /parking/payments/manual`, `/parking/payments/{id}/confirm`, `/parking/payments/{id}/fail` |
+| | `PARKING_PAYMENT_MANAGE` | `POST /parking/payments/{id}/refund`, `POST /parking/payments/waivers` |
+| Complaints | `COMPLAINT_VIEW` | `GET /complaints`, `GET /complaints/{id}` for every flat, internal notes included |
+| | `COMPLAINT_EDIT` | `PATCH /complaints/{id}/status`, `POST /complaints/{id}/comments` (internal notes too), `adminRemarks` in `PUT /complaints/{id}` |
+| | `COMPLAINT_ASSIGN` | `assignedToUserId` in `PUT /complaints/{id}`, `GET /complaints/assignees`. Only staff holding `COMPLAINT_EDIT` can be assigned (`INVALID_ASSIGNEE`) |
+| Amenities | `AMENITY_VIEW` | `GET /amenity-bookings` for every flat |
+| | `AMENITY_APPROVE` | `POST /amenity-bookings/{id}/approve`, `/reject` |
+| | `AMENITY_MANAGE` | `POST /amenities`, `PUT /amenities/{id}` (slots and booking rules) |
+| Notices | `NOTICE_READ` | Published notices (residents and guards have it too) |
+| | `NOTICE_CREATE` | `POST /notices` as a draft; attachments on the caller's own draft |
+| | `NOTICE_EDIT` | `PUT /notices/{id}`, `POST /notices/{id}/attachments` |
+| | `NOTICE_DELETE` | `DELETE /notices/{id}` |
+| | `NOTICE_PUBLISH` | `POST /notices/{id}/publish`, and `POST /notices` with `publish=true` |
+| Reports | `REPORT_VIEW` | Dashboards and reports |
+| | `REPORT_EXPORT` | Dashboard only: shows the CSV download buttons (see below) |
+
+* New complaints notify staff holding `COMPLAINT_EDIT` or `COMPLAINT_ASSIGN`. Staff holding any of `NOTICE_CREATE`,
+  `NOTICE_EDIT`, `NOTICE_PUBLISH`, `NOTICE_DELETE` get every notice of the society, drafts included
+  (`includeDrafts=true`).
+* `REPORT_EXPORT` is a dashboard permission. The dashboard builds its CSV files in the browser from list pages the
+  role can already read, so on the server those lists are guarded by the module's view permission: a role without
+  `REPORT_EXPORT` that calls them directly gets the same rows. There is no server-side export endpoint yet; one would
+  check `REPORT_EXPORT`. V15 gave it to the staff roles holding `REPORT_VIEW`, except the Read-Only Admin (before, the
+  export buttons showed to everyone who could open the page).
+* The other society permissions (`SOCIETY_*`, `STRUCTURE_MANAGE`, `PARKING_*`, `ROLE_*`, `VISITOR_LOG_VIEW`,
+  `DELIVERY_LOG_VIEW`, `GATE_MANAGE`, `AUDIT_VIEW`) work as before.
+* V15 replaced the coarse codes `RESIDENT_MANAGE`, `STAFF_MANAGE`, `VEHICLE_MANAGE`, `GUARD_MANAGE`,
+  `BILLING_MANAGE`, `COMPLAINT_MANAGE` and `NOTICE_MANAGE`: every role holding one received all of its replacements,
+  so no role lost access. Then the templates were aligned with their descriptions: the Accountant records payments but
+  no longer waives bills, and the Read-Only Admin and Auditor templates see the modules they could not see before.
 
 ## Endpoint catalogue
 
@@ -239,8 +312,9 @@ Generated from the running application's OpenAPI document (125 operations on 96 
 | --- | --- | --- |
 | GET | `/api/v1/complaints` | Residents: complaints of their flats. Admins: all complaints of the society. |
 | POST | `/api/v1/complaints` | Raise a complaint with a photo: multipart part 'data' (JSON) + part 'image' |
+| GET | `/api/v1/complaints/assignees` | Who a complaint can be assigned to: the society's active staff holding COMPLAINT_EDIT, by name. COMPLAINT_ASSIGN |
 | GET | `/api/v1/complaints/{id}` |  |
-| PUT | `/api/v1/complaints/{id}` | Edit an open complaint (resident) or assign / add remarks (admin) |
+| PUT | `/api/v1/complaints/{id}` | Edit an open complaint (resident), assign it (COMPLAINT_ASSIGN) or set admin remarks (COMPLAINT_EDIT) |
 | POST | `/api/v1/complaints/{id}/comments` |  |
 | PATCH | `/api/v1/complaints/{id}/status` | Change status (admin). Residents may only close a RESOLVED complaint. Notifies the flat. |
 
@@ -248,7 +322,7 @@ Generated from the running application's OpenAPI document (125 operations on 96 
 
 | Method | Path | Summary |
 | --- | --- | --- |
-| GET | `/api/v1/notices` | Published notices for the caller's society and audience; admins may add includeDrafts=true |
+| GET | `/api/v1/notices` | Published notices for the caller's society and audience; staff who work on notices may add includeDrafts=true |
 | POST | `/api/v1/notices` | Create a notice (draft, or published immediately with publish=true) |
 | DELETE | `/api/v1/notices/{id}` |  |
 | GET | `/api/v1/notices/{id}` |  |
@@ -290,6 +364,56 @@ Generated from the running application's OpenAPI document (125 operations on 96 
 | Method | Path | Summary |
 | --- | --- | --- |
 | GET | `/api/v1/audit-logs` | Search the audit log. Society admins see their society; super admins may omit societyId to see all. |
+
+### Roles and permissions (dashboard, V13/V14)
+
+Society from `societyId` or `X-Society-Id` (default: the caller's society). Super admins naming no society get the
+platform view (all templates, platform-wide member counts). Responses carry `can.{edit, changeStatus, delete,
+duplicate, assign}` so the UI can hide buttons; the server checks everything again.
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/v1/permissions` | Permission catalogue for the matrix: `actions` (columns) and `groups → modules → permissions` (`code`, `action`, `scope`, `description`). Platform permissions only for super admins. ROLE_VIEW |
+| GET | `/api/v1/roles` | Roles usable in the society: templates, then its custom roles, with `permissionCount` and `memberCount`. Filters `q`, `type` (ADMIN / RESIDENT / GUARD / PLATFORM), `status`. ROLE_VIEW |
+| GET | `/api/v1/roles/{code}` | Role with `permissions`, `memberCount`, `version` and `can`. ROLE_VIEW |
+| POST | `/api/v1/roles` | Create a custom staff role `{name, description, permissions[]}` → 201. ROLE_MANAGE |
+| PUT | `/api/v1/roles/{code}` | Rename and replace permissions `{name, description, permissions[], version?}`. Custom role: ROLE_MANAGE in its society; template: PLATFORM_ROLE_MANAGE |
+| PATCH | `/api/v1/roles/{code}/status` | `{status: ACTIVE / INACTIVE, reason?}`. Members of an inactive role lose its permissions at once |
+| DELETE | `/api/v1/roles/{code}` | Delete a custom role nobody holds → 204 (`ROLE_IN_USE` otherwise) |
+| POST | `/api/v1/roles/{code}/duplicate` | Copy a template or custom staff role into a new custom role `{name, description?}` → 201. ROLE_MANAGE |
+| GET | `/api/v1/roles/{code}/members` | People holding the role in the society (page; `q` = name or mobile). ROLE_VIEW |
+| POST | `/api/v1/roles/{code}/members` | Give a staff role `{userId}` (someone in the society) or `{name, mobile, countryCode?, email?}` → 201 `RoleMember`. ROLE_ASSIGN |
+| DELETE | `/api/v1/roles/{code}/members/{userId}` | Take a staff role away → 204. ROLE_ASSIGN |
+| GET | `/api/v1/staff-members` | People with at least one staff role, with those roles (page; `q`, `role`). ROLE_VIEW |
+| GET | `/api/v1/users/{userId}/roles` | A person's roles in the society (resident / guard / staff) with `removable`, and `assignable`: the active staff roles they do not hold yet that the caller may give them (empty when looking at yourself). ROLE_VIEW |
+| PUT | `/api/v1/users/{userId}/roles` | `{roles: [codes]}` = the person's complete set of staff roles; all or nothing; resident / guard memberships kept. ROLE_ASSIGN |
+| GET | `/api/v1/users/{userId}/permissions` | Effective permissions in the society, each with `module`, `action` and `grantedBy` (role names). ROLE_VIEW |
+
+Rules (each with its error code):
+
+* Built-in roles (`SUPER_ADMIN`, `SOCIETY_ADMIN`, `RESIDENT`, `GUARD`) cannot be edited, deactivated or deleted
+  (`ROLE_READ_ONLY`). Templates are edited by the platform only (`ROLE_READ_ONLY` for societies: copy them instead) and
+  never deleted.
+* Custom roles exist only in their society; other societies get 404 `ROLE_NOT_FOUND`. At most 50 per society
+  (`ROLE_LIMIT`). Names are unique next to the templates and the society's roles (`ROLE_NAME_TAKEN`).
+* Staff roles take society permissions only: platform and app permissions → `PERMISSION_NOT_ALLOWED`, unknown codes →
+  `PERMISSION_NOT_FOUND`.
+* No escalation: creating, editing, copying, (de)activating, giving or taking away a role requires holding every
+  permission involved (`ROLE_ESCALATION`).
+* Nobody changes their own roles or a role they hold (`ROLE_SELF_CHANGE`).
+* Only staff (ADMIN-type) roles are given here; residents and guards have their own screens, and Society Admins are
+  appointed by the platform (`ROLE_NOT_ASSIGNABLE`, also for inactive roles).
+* A society always keeps an active Society Admin (`LAST_SOCIETY_ADMIN`, also on `DELETE /societies/{id}/admins/{userId}`).
+* A stale `version` on PUT → 409 `CONCURRENT_UPDATE`.
+
+Audit: `ROLE_CREATED`, `ROLE_DUPLICATED`, `ROLE_UPDATED` (added / removed permissions), `ROLE_STATUS_CHANGED`,
+`ROLE_DELETED` (entityType `ROLE`, entityId = the role's `id`; template changes have no society) and `ROLE_ASSIGNED` /
+`ROLE_REMOVED` (entityType `USER`, entityId = the person). `GET /audit-logs?entityType=ROLE&entityId={id}` gives one role's history.
+
+The dashboard reads `platformPermissions` / `societyPermissions` from `/users/me` to show only the pages and buttons a
+person may use. It falls back to the old Society Admin matrix when those fields are missing, but the role management
+pages need this API. The dashboard uses the V15 permission codes: deploy it together with the backend that has V15
+(with an older backend it hides the actions guarded by the new codes).
 
 ### Files
 

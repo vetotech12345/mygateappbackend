@@ -88,7 +88,10 @@ public class NoticeService {
     @Transactional
     public NoticeDtos.NoticeResponse create(NoticeDtos.NoticeRequest request) {
         UUID societyId = access.resolveSocietyId(request.societyId());
-        access.require(societyId, Permission.NOTICE_MANAGE);
+        access.require(societyId, Permission.NOTICE_CREATE);
+        if (Boolean.TRUE.equals(request.publish())) {
+            access.require(societyId, Permission.NOTICE_PUBLISH);
+        }
         Notice notice = new Notice();
         notice.setSocietyId(societyId);
         notice.setCreatedBy(access.currentUserId());
@@ -103,7 +106,7 @@ public class NoticeService {
 
     @Transactional
     public NoticeDtos.NoticeResponse update(UUID id, NoticeDtos.NoticeRequest request) {
-        Notice notice = requireForManage(id);
+        Notice notice = requireForManage(id, Permission.NOTICE_EDIT);
         apply(notice, request);
         notice.setUpdatedBy(access.currentUserId());
         audit.record(notice.getSocietyId(), "NOTICE_UPDATED", "NOTICE", id, "Notice \"" + notice.getTitle() + "\" updated", Map.of());
@@ -112,7 +115,7 @@ public class NoticeService {
 
     @Transactional
     public NoticeDtos.NoticeResponse publish(UUID id) {
-        Notice notice = requireForManage(id);
+        Notice notice = requireForManage(id, Permission.NOTICE_PUBLISH);
         if (notice.isPublished()) {
             throw new ApiException(ErrorCode.NOTICE_ALREADY_PUBLISHED);
         }
@@ -122,7 +125,7 @@ public class NoticeService {
 
     @Transactional
     public void delete(UUID id) {
-        Notice notice = requireForManage(id);
+        Notice notice = requireForManage(id, Permission.NOTICE_DELETE);
         notice.setDeletedAt(clock.instant());
         notice.setUpdatedBy(access.currentUserId());
         audit.record(notice.getSocietyId(), "NOTICE_DELETED", "NOTICE", id, "Notice \"" + notice.getTitle() + "\" deleted", Map.of());
@@ -130,7 +133,7 @@ public class NoticeService {
 
     @Transactional
     public NoticeDtos.NoticeResponse addAttachment(UUID id, MultipartFile file, String displayName) {
-        Notice notice = requireForManage(id);
+        Notice notice = requireForAttachment(id);
         StoredFile stored = files.storeDocument(file, StoredFile.Purpose.NOTICE_ATTACHMENT, notice.getSocietyId(),
                 access.currentUserId());
         NoticeAttachment attachment = new NoticeAttachment();
@@ -152,7 +155,7 @@ public class NoticeService {
         UUID userId = access.currentUserId();
         var pageable = Pages.of(page, size);
         Page<Notice> result;
-        if (access.hasPermission(societyId, Permission.NOTICE_MANAGE) && !unreadOnly) {
+        if (worksOnNotices(societyId) && !unreadOnly) {
             result = notices.findForAdmin(societyId, includeDrafts ? null : Notice.Status.PUBLISHED, category, pageable);
         } else {
             if (includeDrafts) {
@@ -213,7 +216,7 @@ public class NoticeService {
         Notice notice = notices.findById(id).filter(n -> n.getDeletedAt() == null)
                 .orElseThrow(() -> new ApiException(ErrorCode.NOTICE_NOT_FOUND));
         access.ensureInScope(notice.getSocietyId(), ErrorCode.NOTICE_NOT_FOUND);
-        if (access.hasPermission(notice.getSocietyId(), Permission.NOTICE_MANAGE)) {
+        if (worksOnNotices(notice.getSocietyId())) {
             return notice;
         }
         Audience audience = audienceOf(notice.getSocietyId());
@@ -229,11 +232,36 @@ public class NoticeService {
         return notice;
     }
 
-    private Notice requireForManage(UUID id) {
+    /** Staff who create, edit, publish or delete notices see every notice of the society, drafts included. */
+    private boolean worksOnNotices(UUID societyId) {
+        return access.hasAnyPermission(societyId, Permission.NOTICE_CREATE, Permission.NOTICE_EDIT,
+                Permission.NOTICE_PUBLISH, Permission.NOTICE_DELETE);
+    }
+
+    private Notice requireForManage(UUID id, Permission permission) {
+        Notice notice = requireExisting(id);
+        access.require(notice.getSocietyId(), permission);
+        return notice;
+    }
+
+    /**
+     * Attachments are part of editing (NOTICE_EDIT). Someone who may only create notices can attach files to their
+     * own draft, so writing a notice does not need the right to change other people's notices.
+     */
+    private Notice requireForAttachment(UUID id) {
+        Notice notice = requireExisting(id);
+        boolean ownDraft = !notice.isPublished() && access.currentUserId().equals(notice.getCreatedBy())
+                && access.hasPermission(notice.getSocietyId(), Permission.NOTICE_CREATE);
+        if (!ownDraft) {
+            access.require(notice.getSocietyId(), Permission.NOTICE_EDIT);
+        }
+        return notice;
+    }
+
+    private Notice requireExisting(UUID id) {
         Notice notice = notices.findById(id).filter(n -> n.getDeletedAt() == null)
                 .orElseThrow(() -> new ApiException(ErrorCode.NOTICE_NOT_FOUND));
         access.ensureInScope(notice.getSocietyId(), ErrorCode.NOTICE_NOT_FOUND);
-        access.require(notice.getSocietyId(), Permission.NOTICE_MANAGE);
         return notice;
     }
 

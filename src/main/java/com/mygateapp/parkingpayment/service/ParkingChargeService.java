@@ -89,10 +89,10 @@ public class ParkingChargeService {
                 rate.amount().currency()), rate);
     }
 
-    /** The charge to close an active session now (guards, admins, or residents of the flat). */
+    /** The charge to close an active session now (guards, the payments office, or residents of the flat). */
     @Transactional
     public QuoteResponse sessionQuote(UUID sessionId) {
-        ParkingAccess.Scope scope = access.readScope(Permission.PARKING_PAYMENT_MANAGE, true);
+        ParkingAccess.Scope scope = access.readScope(true, Permission.PARKING_PAYMENT_RECORD, Permission.PARKING_PAYMENT_MANAGE);
         ParkingSession session = sessions.findById(sessionId)
                 .orElseThrow(() -> new ApiException(ErrorCode.PARKING_SESSION_NOT_FOUND));
         access.ensureSameSociety(session.getSocietyId(), scope.societyId(), ErrorCode.PARKING_SESSION_NOT_FOUND);

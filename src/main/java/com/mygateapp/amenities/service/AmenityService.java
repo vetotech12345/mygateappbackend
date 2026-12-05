@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Amenities of a society and their slots. Residents read them; the society office (AMENITY_MANAGE) creates and changes
+ * Amenities of a society and their slots. Residents and the amenity office read them; AMENITY_MANAGE creates and changes
  * them. Contract: Flutter {@code docs/AMENITY_BILLING_API.md} "Amenities".
  */
 @Service
@@ -126,9 +126,10 @@ public class AmenityService {
 
     // ------------------------------------------------------------------ helpers
 
-    /** Residents of the society (AMENITY_BOOK) and the society office (AMENITY_MANAGE). */
+    /** Residents of the society (AMENITY_BOOK) and staff holding any amenity permission. */
     void requireViewer(UUID societyId) {
-        if (!access.hasPermission(societyId, Permission.AMENITY_MANAGE)) {
+        if (!access.hasAnyPermission(societyId, Permission.AMENITY_VIEW, Permission.AMENITY_APPROVE,
+                Permission.AMENITY_MANAGE)) {
             access.require(societyId, Permission.AMENITY_BOOK);
         }
     }

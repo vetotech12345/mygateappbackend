@@ -26,9 +26,10 @@ Role checks on the route (`@PreAuthorize`) plus a society-scoped permission chec
 | `PARKING_SETTINGS_MANAGE` | ✓ | ✓ | | |
 | `PARKING_INVENTORY_MANAGE` (areas, slots) | ✓ | ✓ | | |
 | `PARKING_ALLOCATION_MANAGE` (allocations, permits, request decisions, session cancel) | ✓ | ✓ | | |
-| `VEHICLE_MANAGE` (all vehicles, approve/reject/suspend, society vehicles) | ✓ | ✓ | | |
+| `VEHICLE_VIEW`, `VEHICLE_CREATE`, `VEHICLE_EDIT`, `VEHICLE_APPROVE` (V15, was `VEHICLE_MANAGE`: all vehicles, society vehicles, changes, approve/reject/suspend) | ✓ | ✓ | | |
 | `PARKING_RATE_MANAGE` | ✓ | ✓ | | |
-| `PARKING_PAYMENT_MANAGE` (manual payments, confirm, fail, refund, waive) | ✓ | ✓ | | |
+| `PARKING_PAYMENT_RECORD` (V15: manual payments, confirm, fail) | ✓ | ✓ | | |
+| `PARKING_PAYMENT_MANAGE` (refund, waive) | ✓ | ✓ | | |
 | `PARKING_LOG_VIEW` (all sessions, permits, requests, payments) | ✓ | ✓ | | |
 | `PARKING_REPORT_VIEW` (reports incl. revenue) | ✓ | ✓ | | |
 | `VEHICLE_REGISTER_OWN`, `PARKING_REQUEST`, `PARKING_VIEW_OWN` (own flats only) | | | ✓ | |

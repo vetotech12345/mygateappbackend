@@ -58,8 +58,13 @@ public class ParkingAccess {
      * whole society when {@code guardsAllowed}; residents see their own flats. Anyone else gets 403.
      */
     public Scope readScope(Permission adminPermission, boolean guardsAllowed) {
+        return readScope(guardsAllowed, adminPermission);
+    }
+
+    /** As {@link #readScope(Permission, boolean)}, with admins holding any of {@code adminPermissions}. */
+    public Scope readScope(boolean guardsAllowed, Permission... adminPermissions) {
         UUID societyId = access.currentSocietyId();
-        if (access.hasPermission(societyId, adminPermission)) {
+        if (access.hasAnyPermission(societyId, adminPermissions)) {
             return new Scope(societyId, Viewer.ADMIN, Set.of());
         }
         if (guardsAllowed && isVehicleGuard(societyId)) {

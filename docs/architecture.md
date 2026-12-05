@@ -19,7 +19,7 @@ flowchart LR
 ```
 
 * **Modular monolith**: one deployable, one package per feature (`auth`, `society`, `flats`, `residents`, `guards`,
-  `visitors`, `deliveries`, `domesticstaff`, `complaints`, `notices`, `notifications`, `reports`, `audit`, `activity`,
+  `visitors`, `deliveries`, `domesticstaff`, `complaints`, `notices`, `notifications`, `reports`, `audit`, `activity`, `rbac`,
   `files`). Each module owns its entities, repositories, services, DTOs and controller.
 * **Thin controllers**: validation (Bean Validation), mapping of HTTP to service calls, OpenAPI annotations.
   Services hold business rules and transactions. Entities are never returned; every response is a DTO record.
@@ -34,7 +34,8 @@ flowchart LR
    membership changes apply immediately).
 3. `RateLimitFilter` — per user (or IP) requests per minute, Redis fixed window, fail-open.
 4. `IdempotencyFilter` — optional `Idempotency-Key` on POST: the first 2xx response is stored for 24 h and replayed.
-5. Controller `@PreAuthorize` role check (coarse), then the service's **scoped permission check** (fine).
+5. Controller `@PreAuthorize` role check (coarse: resident / guard / staff / super admin), then the service's
+   **scoped permission check** (fine).
 6. `GlobalExceptionHandler` turns every failure into `{ success:false, code, message, errors[], timestamp, path }`.
 
 ## Authentication
@@ -52,8 +53,10 @@ flowchart LR
 
 | Layer | Mechanism |
 | --- | --- |
-| Roles | `SUPER_ADMIN` (platform, `user_roles`); `SOCIETY_ADMIN`, `RESIDENT`, `GUARD` (per society, `society_memberships`) |
-| Permissions | `role_permissions` table (seeded by V8, cached in `RolePermissionRegistry`); checked with a society scope: `access.require(societyId, Permission.X)` |
+| Roles | Data in `roles` (V13). `SUPER_ADMIN` (platform, `user_roles`); per society in `society_memberships`: `SOCIETY_ADMIN`, `RESIDENT`, `GUARD`, the administrative templates (Treasurer, Helpdesk Manager, …) and society custom roles. A user may hold several roles in one society; permissions are their union. `roles.base_type` (`PLATFORM`/`ADMIN`/`GUARD`/`RESIDENT`) decides behaviour; a role with status INACTIVE grants nothing |
+| Route gates | `@PreAuthorize` roles: every `ADMIN`-type role also carries `ROLE_SOCIETY_STAFF`, so dashboard endpoints admit staff and the service decides with permissions. `RESIDENT` / `GUARD` / `SUPER_ADMIN` gates are unchanged |
+| Permissions | `role_permissions` table (seeded by V8–V15, cached with the roles in `RolePermissionRegistry`); one permission per operation since V15 (list in `docs/api-contracts.md`, "Permissions"); checked with a society scope: `access.require(societyId, Permission.X)`. "Needs approval" notifications go to everyone holding the deciding permission (`access.userIdsWithPermission`) |
+| Role changes | Role management API (`rbac` module). The instance making a change reloads the cache after commit; other instances refresh every 30 s (`app.rbac.refresh-delay`). Membership changes need no reload (read per request). No escalation: a role is created, edited or handed out only by someone holding all of its permissions; nobody changes their own roles; a society keeps one active Society Admin |
 | Flat scope | Residents act only on their ACTIVE flat memberships (`access.requireResidentFlat(flatId, ...)`) |
 | Gate scope | Guards: active guard of the society + role permission + per-guard toggle (`VISITOR_ENTRY`, `DELIVERY_ENTRY`, `STAFF_ATTENDANCE`) + on duty + assigned to an active gate (`access.requireOnDutyGuard(...)`) |
 | Tenant isolation | Every society-owned row has `society_id`. Records loaded by id are checked with `access.ensureInScope(...)`: outside the caller's societies they are reported as **404** (existence is not revealed); inside the society but not permitted → **403** |

@@ -25,8 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class MaintenanceBillController {
 
     private static final String RESIDENT = "hasRole('RESIDENT')";
-    private static final String ADMIN = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
-    private static final String RESIDENT_OR_ADMIN = "hasAnyRole('RESIDENT','SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMIN = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
+    private static final String RESIDENT_OR_ADMIN = "hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final MaintenanceBillService bills;
 

@@ -91,7 +91,7 @@ public class ResidentService {
         if (!flat.isActive()) {
             throw ApiException.field(ErrorCode.INVALID_FLAT, "flatId", "This flat is not active.");
         }
-        boolean admin = access.hasPermission(flat.getSocietyId(), Permission.RESIDENT_MANAGE);
+        boolean admin = access.hasPermission(flat.getSocietyId(), Permission.RESIDENT_CREATE);
         if (!admin) {
             UserAccess.FlatAccess own = access.requireResidentFlat(flat.getId(), Permission.RESIDENT_REQUEST);
             if (!FlatMembership.Occupancy.OWNER.name().equals(own.occupancy())) {
@@ -132,8 +132,7 @@ public class ResidentService {
         } else {
             audit.record(flat.getSocietyId(), "RESIDENT_REQUESTED", "RESIDENT", membership.getId(),
                     "Request to add " + user.displayName() + " to " + label, Map.of("flat", label));
-            List<UUID> admins = societyMemberships.findBySocietyIdAndRoleAndStatus(flat.getSocietyId(), Role.SOCIETY_ADMIN,
-                    SocietyMembership.Status.ACTIVE).stream().map(SocietyMembership::getUserId).toList();
+            List<UUID> admins = access.userIdsWithPermission(flat.getSocietyId(), Permission.RESIDENT_APPROVE);
             notifications.notifyUsers(admins, flat.getSocietyId(), NotificationType.GENERAL, "New resident request",
                     user.displayName() + " is waiting for approval for " + label + ".", null, null);
         }
@@ -144,7 +143,7 @@ public class ResidentService {
 
     @Transactional
     public ResidentDtos.ResidentResponse approve(UUID id) {
-        FlatMembership membership = requireForManage(id);
+        FlatMembership membership = requireForManage(id, Permission.RESIDENT_APPROVE);
         if (membership.getStatus() != FlatMembership.Status.PENDING) {
             throw new ApiException(ErrorCode.RESIDENT_NOT_PENDING);
         }
@@ -169,7 +168,7 @@ public class ResidentService {
 
     @Transactional
     public ResidentDtos.ResidentResponse reject(UUID id, ResidentDtos.DecisionRequest request) {
-        FlatMembership membership = requireForManage(id);
+        FlatMembership membership = requireForManage(id, Permission.RESIDENT_APPROVE);
         if (membership.getStatus() != FlatMembership.Status.PENDING) {
             throw new ApiException(ErrorCode.RESIDENT_NOT_PENDING);
         }
@@ -191,7 +190,7 @@ public class ResidentService {
     /** Ends an active membership (move-out). The row is kept as occupancy history. */
     @Transactional
     public ResidentDtos.ResidentResponse end(UUID id, ResidentDtos.EndResidencyRequest request) {
-        FlatMembership membership = requireForManage(id);
+        FlatMembership membership = requireForManage(id, Permission.RESIDENT_DELETE);
         if (membership.getStatus() != FlatMembership.Status.ACTIVE) {
             throw new ApiException(ErrorCode.RESIDENT_NOT_ACTIVE);
         }
@@ -205,7 +204,7 @@ public class ResidentService {
     /** Moves a resident to another flat of the same society: ends the current membership and creates a new one. */
     @Transactional
     public ResidentDtos.ResidentResponse transfer(UUID id, ResidentDtos.TransferRequest request) {
-        FlatMembership current = requireForManage(id);
+        FlatMembership current = requireForManage(id, Permission.RESIDENT_EDIT);
         if (current.getStatus() != FlatMembership.Status.ACTIVE) {
             throw new ApiException(ErrorCode.RESIDENT_NOT_ACTIVE);
         }
@@ -241,7 +240,7 @@ public class ResidentService {
 
     @Transactional
     public ResidentDtos.ResidentResponse update(UUID id, ResidentDtos.UpdateResidentRequest request) {
-        FlatMembership membership = requireForManage(id);
+        FlatMembership membership = requireForManage(id, Permission.RESIDENT_EDIT);
         User user = membership.getUser();
         if (request.name() != null) {
             user.setName(request.name().trim());
@@ -354,10 +353,11 @@ public class ResidentService {
         }
     }
 
-    private FlatMembership requireForManage(UUID id) {
+    /** A membership in the caller's societies, for an office operation guarded by {@code permission}. */
+    private FlatMembership requireForManage(UUID id, Permission permission) {
         FlatMembership membership = flatMemberships.findById(id).orElseThrow(() -> new ApiException(ErrorCode.RESIDENT_NOT_FOUND));
         access.ensureInScope(membership.getSocietyId(), ErrorCode.RESIDENT_NOT_FOUND);
-        access.require(membership.getSocietyId(), Permission.RESIDENT_MANAGE);
+        access.require(membership.getSocietyId(), permission);
         return membership;
     }
 

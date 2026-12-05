@@ -26,7 +26,7 @@ public class AuditController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')")
     @Operation(summary = "Search the audit log. Society admins see their society; super admins may omit societyId to see all.")
     public PageResponse<AuditLogResponse> search(
             @RequestParam(required = false) UUID societyId,

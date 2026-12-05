@@ -120,7 +120,7 @@ public enum ErrorCode {
     COMPLAINT_NOT_FOUND(HttpStatus.NOT_FOUND, "This complaint no longer exists."),
     INVALID_STATUS_TRANSITION(HttpStatus.CONFLICT, "This status change is not allowed."),
     COMPLAINT_NOT_EDITABLE(HttpStatus.CONFLICT, "Only open complaints can be edited."),
-    INVALID_ASSIGNEE(HttpStatus.BAD_REQUEST, "Complaints can only be assigned to administrators of the society."),
+    INVALID_ASSIGNEE(HttpStatus.BAD_REQUEST, "Complaints can only be assigned to staff who handle complaints in this society."),
 
     // Notices and notifications
     NOTICE_NOT_FOUND(HttpStatus.NOT_FOUND, "This notice no longer exists."),
@@ -232,7 +232,20 @@ public enum ErrorCode {
     AMENITY_BOOKING_NOT_PENDING(HttpStatus.CONFLICT, "This booking has already been handled."),
     BILL_NOT_FOUND(HttpStatus.NOT_FOUND, "This bill does not exist."),
     BILL_ALREADY_ISSUED(HttpStatus.CONFLICT, "A bill for this month has already been issued to the flat."),
-    BILL_SETTLED(HttpStatus.CONFLICT, "This bill is already paid or waived.");
+    BILL_SETTLED(HttpStatus.CONFLICT, "This bill is already paid or waived."),
+
+    // Roles and permissions (V13)
+    ROLE_NOT_FOUND(HttpStatus.NOT_FOUND, "This role does not exist."),
+    ROLE_NAME_TAKEN(HttpStatus.CONFLICT, "A role with this name already exists."),
+    ROLE_READ_ONLY(HttpStatus.FORBIDDEN, "This role cannot be changed here."),
+    ROLE_IN_USE(HttpStatus.CONFLICT, "This role is still assigned to people. Remove it from them or deactivate the role instead."),
+    ROLE_LIMIT(HttpStatus.CONFLICT, "A society can have at most 50 custom roles. Delete one you no longer use."),
+    ROLE_NOT_ASSIGNABLE(HttpStatus.BAD_REQUEST, "This role cannot be assigned here."),
+    PERMISSION_NOT_FOUND(HttpStatus.BAD_REQUEST, "Unknown permission."),
+    PERMISSION_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "This permission cannot be given to this kind of role."),
+    ROLE_ESCALATION(HttpStatus.FORBIDDEN, "You can only grant or remove permissions that you have yourself."),
+    ROLE_SELF_CHANGE(HttpStatus.FORBIDDEN, "You cannot change your own roles or a role you hold. Ask another administrator."),
+    LAST_SOCIETY_ADMIN(HttpStatus.CONFLICT, "The society must keep at least one active Society Admin.");
 
     private final HttpStatus status;
     private final String defaultMessage;

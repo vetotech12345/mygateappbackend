@@ -32,8 +32,8 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Parking pricing & payments", description = "Rate plans, server-side quotes, payments, refunds, waivers, receipts")
 public class ParkingPaymentController {
 
-    private static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
-    private static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
+    private static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final RatePlanService rates;
     private final ParkingChargeService charges;
@@ -133,7 +133,7 @@ public class ParkingPaymentController {
     }
 
     @GetMapping("/api/v1/parking/payments")
-    @PreAuthorize("hasAnyRole('RESIDENT','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')")
     @Operation(summary = "Residents: payments of their flats. Admins: all payments of the society.")
     public PageResponse<PaymentDtos.PaymentResponse> list(
             @RequestParam(required = false) PaymentStatus status,

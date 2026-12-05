@@ -33,7 +33,7 @@ public class DeliveryController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('RESIDENT','GUARD','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')")
     @Operation(summary = "List deliveries. scope: PENDING (awaiting resident), ACTIVE (approved or inside), HISTORY (default)")
     public PageResponse<DeliveryDtos.DeliveryResponse> list(
             @RequestParam(required = false) Delivery.Scope scope,
@@ -46,7 +46,7 @@ public class DeliveryController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('RESIDENT','GUARD','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')")
     public DeliveryDtos.DeliveryResponse get(@PathVariable UUID id) {
         return deliveryService.get(id);
     }

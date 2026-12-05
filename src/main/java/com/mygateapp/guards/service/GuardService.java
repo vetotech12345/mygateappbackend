@@ -81,7 +81,11 @@ public class GuardService {
     @Transactional
     public GuardDtos.GuardResponse create(GuardDtos.CreateGuardRequest request) {
         UUID societyId = access.resolveSocietyId(request.societyId());
-        access.require(societyId, Permission.GUARD_MANAGE);
+        access.require(societyId, Permission.GUARD_CREATE);
+        if (request.gateId() != null) {
+            // Posting the new guard at a gate is an assignment.
+            access.require(societyId, Permission.GUARD_ASSIGN);
+        }
         User user = userService.findOrCreate(request.countryCode(), request.mobile(), request.name(), null);
         if (guards.findBySocietyIdAndUserId(societyId, user.getId()).isPresent()) {
             throw new ApiException(ErrorCode.GUARD_ALREADY_EXISTS);
@@ -108,7 +112,7 @@ public class GuardService {
     public PageResponse<GuardDtos.GuardResponse> list(UUID societyIdParam, ActiveStatus status, String q, Integer page,
                                                       Integer size, String sort) {
         UUID societyId = access.resolveSocietyId(societyIdParam);
-        access.require(societyId, Permission.GUARD_MANAGE);
+        access.require(societyId, Permission.GUARD_VIEW);
         var pageable = Pages.of(page, size, sort, SORT_FIELDS, Sort.by(Sort.Direction.DESC, "createdAt"));
         var result = guards.search(societyId, status, Strings.likePattern(q), pageable);
         Map<UUID, GuardAssignment> active = assignments.findByGuardIdInAndActiveTrue(
@@ -122,7 +126,7 @@ public class GuardService {
         SecurityGuard guard = requireGuardEntity(id);
         boolean self = guard.getUser().getId().equals(access.currentUserId());
         if (!self) {
-            access.require(guard.getSocietyId(), Permission.GUARD_MANAGE);
+            access.require(guard.getSocietyId(), Permission.GUARD_VIEW);
         }
         return toResponse(guard, assignments.findByGuardIdAndActiveTrue(id).orElse(null));
     }
@@ -130,7 +134,7 @@ public class GuardService {
     @Transactional
     public GuardDtos.GuardResponse update(UUID id, GuardDtos.UpdateGuardRequest request) {
         SecurityGuard guard = requireGuardEntity(id);
-        access.require(guard.getSocietyId(), Permission.GUARD_MANAGE);
+        access.require(guard.getSocietyId(), Permission.GUARD_EDIT);
         if (request.name() != null) {
             guard.getUser().setName(request.name().trim());
         }
@@ -152,7 +156,7 @@ public class GuardService {
     @Transactional
     public GuardDtos.GuardResponse updateStatus(UUID id, StatusRequest request) {
         SecurityGuard guard = requireGuardEntity(id);
-        access.require(guard.getSocietyId(), Permission.GUARD_MANAGE);
+        access.require(guard.getSocietyId(), Permission.GUARD_EDIT);
         ActiveStatus previous = guard.getStatus();
         guard.setStatus(request.status());
         if (request.status() == ActiveStatus.INACTIVE && guard.isOnDuty()) {
@@ -169,7 +173,7 @@ public class GuardService {
     @Transactional
     public GuardDtos.GuardResponse assignGate(UUID id, GuardDtos.AssignGateRequest request) {
         SecurityGuard guard = requireGuardEntity(id);
-        access.require(guard.getSocietyId(), Permission.GUARD_MANAGE);
+        access.require(guard.getSocietyId(), Permission.GUARD_ASSIGN);
         GuardAssignment assignment = assign(guard, request.gateId(), request.shiftName(), request.shiftStart(), request.shiftEnd());
         audit.record(guard.getSocietyId(), "GUARD_ASSIGNED", "GUARD", id,
                 guard.getUser().displayName() + " assigned to " + assignment.getGate().getName(),
@@ -180,7 +184,7 @@ public class GuardService {
     @Transactional(readOnly = true)
     public List<GuardDtos.AssignmentView> assignmentHistory(UUID id) {
         SecurityGuard guard = requireGuardEntity(id);
-        access.require(guard.getSocietyId(), Permission.GUARD_MANAGE);
+        access.require(guard.getSocietyId(), Permission.GUARD_VIEW);
         return assignments.findByGuardIdOrderByValidFromDesc(id).stream().map(GuardDtos.AssignmentView::of).toList();
     }
 
@@ -214,7 +218,7 @@ public class GuardService {
     @Transactional(readOnly = true)
     public PageResponse<GuardDtos.GuardActivityItem> activity(UUID id, Integer page, Integer size) {
         SecurityGuard guard = requireGuardEntity(id);
-        access.require(guard.getSocietyId(), Permission.GUARD_MANAGE);
+        access.require(guard.getSocietyId(), Permission.GUARD_VIEW);
         var pageable = Pages.of(page, size);
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("userId", guard.getUser().getId())

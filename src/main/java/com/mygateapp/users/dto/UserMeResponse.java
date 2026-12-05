@@ -2,13 +2,19 @@ package com.mygateapp.users.dto;
 
 import com.mygateapp.common.dto.Refs;
 import com.mygateapp.security.GuardPermission;
-import com.mygateapp.security.Role;
+import com.mygateapp.security.RoleType;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
  * {@code GET /users/me}. Shape matches the Flutter {@code AppUserDto}: {@code role} is the role for the active society
- * context and the only role the mobile app uses; {@code roles} and {@code memberships} serve the admin dashboard.
+ * context and the only role the mobile app uses; {@code roles}, {@code memberships} and the permission fields serve the
+ * admin dashboard.
+ *
+ * <p>{@code platformPermissions}: granted to a super admin, valid in every society. {@code societyPermissions}: per
+ * society id, the union of the user's active roles there. The effective permissions in society S are the union of both.
+ * They only decide what the dashboard shows; the backend checks every request itself.
  */
 public record UserMeResponse(
         UUID id,
@@ -24,7 +30,9 @@ public record UserMeResponse(
         UUID activeSocietyId,
         ResidentBlock resident,
         GuardBlock guard,
-        List<MembershipView> memberships) {
+        List<MembershipView> memberships,
+        List<String> platformPermissions,
+        Map<UUID, List<String>> societyPermissions) {
 
     public record ResidentBlock(
             Refs.SocietyRef society,
@@ -46,6 +54,8 @@ public record UserMeResponse(
             List<GuardPermission> permissions) {
     }
 
-    public record MembershipView(UUID societyId, String societyName, Role role, String status) {
+    /** {@code role} is the role code; {@code roleName} its display name; {@code roleType} its {@link RoleType}. */
+    public record MembershipView(UUID societyId, String societyName, String role, String roleName, RoleType roleType,
+                                 String status) {
     }
 }

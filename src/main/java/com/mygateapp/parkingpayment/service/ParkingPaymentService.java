@@ -175,7 +175,7 @@ public class ParkingPaymentService {
 
     @Transactional
     public PaymentResponse recordManual(ManualPaymentRequest request) {
-        UUID societyId = access.requireAdmin(Permission.PARKING_PAYMENT_MANAGE);
+        UUID societyId = access.requireAdmin(Permission.PARKING_PAYMENT_RECORD);
         Target target = target(request.sessionId(), request.permitId(), societyId);
         SocietyParkingSettings settings = settingsStore.settingsFor(societyId);
         if (!PaymentMethod.MANUAL.contains(request.method())
@@ -228,7 +228,7 @@ public class ParkingPaymentService {
 
     @Transactional
     public PaymentResponse confirm(UUID id, ConfirmPaymentRequest request) {
-        UUID societyId = access.requireAdmin(Permission.PARKING_PAYMENT_MANAGE);
+        UUID societyId = access.requireAdmin(Permission.PARKING_PAYMENT_RECORD);
         ParkingPayment payment = lock(id, societyId);
         if (payment.getStatus() != PaymentStatus.PENDING) {
             throw new ApiException(ErrorCode.PAYMENT_INVALID_STATE);
@@ -256,7 +256,7 @@ public class ParkingPaymentService {
 
     @Transactional
     public PaymentResponse fail(UUID id, String reason) {
-        UUID societyId = access.requireAdmin(Permission.PARKING_PAYMENT_MANAGE);
+        UUID societyId = access.requireAdmin(Permission.PARKING_PAYMENT_RECORD);
         ParkingPayment payment = lock(id, societyId);
         if (payment.getStatus() != PaymentStatus.PENDING) {
             throw new ApiException(ErrorCode.PAYMENT_INVALID_STATE);

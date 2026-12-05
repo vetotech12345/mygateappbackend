@@ -24,14 +24,12 @@ import com.mygateapp.notifications.service.NotificationService;
 import com.mygateapp.residents.repository.FlatMembershipRepository;
 import com.mygateapp.security.AccessService;
 import com.mygateapp.security.Permission;
-import com.mygateapp.security.Role;
-import com.mygateapp.society.entity.SocietyMembership;
-import com.mygateapp.society.repository.SocietyMembershipRepository;
 import com.mygateapp.users.entity.User;
 import com.mygateapp.users.repository.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -58,7 +56,6 @@ public class ComplaintService {
     private final FlatRepository flats;
     private final UserRepository users;
     private final FlatMembershipRepository flatMemberships;
-    private final SocietyMembershipRepository societyMemberships;
     private final FileService files;
     private final NotificationService notifications;
     private final AccessService access;
@@ -67,7 +64,7 @@ public class ComplaintService {
 
     public ComplaintService(ComplaintRepository complaints, ComplaintCommentRepository comments, ComplaintStatusHistoryRepository history,
                             FlatRepository flats, UserRepository users, FlatMembershipRepository flatMemberships,
-                            SocietyMembershipRepository societyMemberships, FileService files,
+                            FileService files,
                             NotificationService notifications, AccessService access, JdbcTemplate jdbc, Clock clock) {
         this.complaints = complaints;
         this.comments = comments;
@@ -75,7 +72,6 @@ public class ComplaintService {
         this.flats = flats;
         this.users = users;
         this.flatMemberships = flatMemberships;
-        this.societyMemberships = societyMemberships;
         this.files = files;
         this.notifications = notifications;
         this.access = access;
@@ -112,7 +108,7 @@ public class ComplaintService {
     public PageResponse<ComplaintDtos.ComplaintResponse> list(Complaint.Status status, Complaint.Category category,
                                                               UUID flatId, String q, Integer page, Integer size, String sort) {
         UUID societyId = access.currentSocietyId();
-        boolean admin = access.hasPermission(societyId, Permission.COMPLAINT_MANAGE);
+        boolean admin = access.hasPermission(societyId, Permission.COMPLAINT_VIEW);
         Collection<UUID> flatIds = List.of();
         if (!admin) {
             if (!access.hasPermission(societyId, Permission.COMPLAINT_VIEW_OWN)) {
@@ -135,17 +131,31 @@ public class ComplaintService {
         return toResponse(complaint, true);
     }
 
+    /**
+     * Staff with COMPLAINT_EDIT change details and remarks, staff with COMPLAINT_ASSIGN assign; a resident may change
+     * the details of their own flat's complaint while it is open.
+     */
     @Transactional
     public ComplaintDtos.ComplaintResponse update(UUID id, ComplaintDtos.UpdateComplaintRequest request) {
         Complaint complaint = lock(id);
-        boolean admin = access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_MANAGE);
-        if (!admin) {
-            requireVisible(complaint);
+        boolean editor = access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_EDIT);
+        boolean assigner = access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_ASSIGN);
+        if (!editor && !assigner) {
+            requireOwnFlat(complaint);
             if (complaint.getStatus() != Complaint.Status.OPEN) {
                 throw new ApiException(ErrorCode.COMPLAINT_NOT_EDITABLE);
             }
             if (request.assignedToUserId() != null || request.adminRemarks() != null) {
                 throw new ApiException(ErrorCode.ACCESS_DENIED, "Only society administrators can assign complaints.");
+            }
+        } else {
+            if (request.assignedToUserId() != null && !assigner) {
+                throw new ApiException(ErrorCode.ACCESS_DENIED, "Your role may not assign complaints.");
+            }
+            boolean changesDetails = request.category() != null || request.title() != null || request.description() != null
+                    || request.adminRemarks() != null;
+            if (changesDetails && !editor) {
+                throw new ApiException(ErrorCode.ACCESS_DENIED, "Your role may assign complaints but not change them.");
             }
         }
         if (request.category() != null) {
@@ -157,14 +167,14 @@ public class ComplaintService {
         if (request.description() != null) {
             complaint.setDescription(request.description().trim());
         }
-        if (admin && request.adminRemarks() != null) {
+        if (editor && request.adminRemarks() != null) {
             complaint.setAdminRemarks(Strings.trimToNull(request.adminRemarks()));
         }
-        if (admin && request.assignedToUserId() != null) {
-            boolean isAdmin = societyMemberships.findBySocietyIdAndUserIdAndRole(complaint.getSocietyId(),
-                            request.assignedToUserId(), Role.SOCIETY_ADMIN)
-                    .filter(m -> m.getStatus() == SocietyMembership.Status.ACTIVE).isPresent();
-            if (!isAdmin) {
+        if (assigner && request.assignedToUserId() != null) {
+            // Any staff member who may work on complaints in this society (Society Admin, Helpdesk Manager, ...).
+            boolean handler = access.userIdsWithPermission(complaint.getSocietyId(), Permission.COMPLAINT_EDIT)
+                    .contains(request.assignedToUserId());
+            if (!handler) {
                 throw ApiException.field(ErrorCode.INVALID_ASSIGNEE, "assignedToUserId", ErrorCode.INVALID_ASSIGNEE.defaultMessage());
             }
             User assignee = users.findById(request.assignedToUserId()).orElseThrow(() -> new ApiException(ErrorCode.INVALID_ASSIGNEE));
@@ -175,13 +185,28 @@ public class ComplaintService {
         return toResponse(complaint, true);
     }
 
-    /** Admins move complaints through the workflow; a resident may only close their own RESOLVED complaint. */
+    /**
+     * The people a complaint of the current society can be assigned to: active staff who may work on complaints
+     * (COMPLAINT_EDIT). For the staff who assign complaints (COMPLAINT_ASSIGN).
+     */
+    @Transactional(readOnly = true)
+    public List<Refs.UserRef> assignees() {
+        UUID societyId = access.currentSocietyId();
+        access.require(societyId, Permission.COMPLAINT_ASSIGN);
+        return users.findAllById(access.userIdsWithPermission(societyId, Permission.COMPLAINT_EDIT)).stream()
+                .filter(User::isActive)
+                .map(u -> new Refs.UserRef(u.getId(), u.displayName()))
+                .sorted(Comparator.comparing(Refs.UserRef::name, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    /** Staff with COMPLAINT_EDIT move complaints through the workflow; a resident may only close their own RESOLVED complaint. */
     @Transactional
     public ComplaintDtos.ComplaintResponse changeStatus(UUID id, ComplaintDtos.StatusChangeRequest request) {
         Complaint complaint = lock(id);
-        boolean admin = access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_MANAGE);
+        boolean admin = access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_EDIT);
         if (!admin) {
-            requireVisible(complaint);
+            requireOwnFlat(complaint);
             if (!(complaint.getStatus() == Complaint.Status.RESOLVED && request.status() == Complaint.Status.CLOSED)) {
                 throw new ApiException(ErrorCode.ACCESS_DENIED, "Residents can only close a resolved complaint.");
             }
@@ -217,9 +242,9 @@ public class ComplaintService {
     @Transactional
     public ComplaintDtos.CommentResponse addComment(UUID id, ComplaintDtos.CommentRequest request) {
         Complaint complaint = lock(id);
-        boolean admin = access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_MANAGE);
+        boolean admin = access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_EDIT);
         if (!admin) {
-            requireVisible(complaint);
+            requireOwnFlat(complaint);
         }
         User actor = currentUser();
         ComplaintComment comment = new ComplaintComment();
@@ -252,12 +277,20 @@ public class ComplaintService {
         return complaint;
     }
 
-    /** Admins of the society, or residents of the complaint's flat. */
+    /** Staff who see the society's complaints (COMPLAINT_VIEW), or residents of the complaint's flat. */
     private void requireVisible(Complaint complaint) {
         access.ensureInScope(complaint.getSocietyId(), ErrorCode.COMPLAINT_NOT_FOUND);
-        if (access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_MANAGE)) {
+        if (access.hasPermission(complaint.getSocietyId(), Permission.COMPLAINT_VIEW)) {
             return;
         }
+        requireOwnFlat(complaint);
+    }
+
+    /**
+     * A resident acting on their own flat's complaint. Seeing every complaint (COMPLAINT_VIEW) does not allow
+     * acting as the resident: read-only staff cannot change, close or comment on complaints.
+     */
+    private void requireOwnFlat(Complaint complaint) {
         if (!access.isResidentOf(complaint.getFlat().getId())) {
             throw new ApiException(ErrorCode.ACCESS_DENIED, "This complaint belongs to another flat.");
         }
@@ -288,9 +321,9 @@ public class ComplaintService {
         history.save(entry);
     }
 
+    /** Staff who act on complaints in the society: everyone who may work on (COMPLAINT_EDIT) or assign them there. */
     private List<UUID> admins(UUID societyId) {
-        return societyMemberships.findBySocietyIdAndRoleAndStatus(societyId, Role.SOCIETY_ADMIN, SocietyMembership.Status.ACTIVE)
-                .stream().map(SocietyMembership::getUserId).toList();
+        return access.userIdsWithAnyPermission(societyId, Permission.COMPLAINT_EDIT, Permission.COMPLAINT_ASSIGN);
     }
 
     private User currentUser() {
@@ -298,7 +331,8 @@ public class ComplaintService {
     }
 
     private ComplaintDtos.ComplaintResponse toResponse(Complaint c, boolean details) {
-        boolean admin = access.hasPermission(c.getSocietyId(), Permission.COMPLAINT_MANAGE);
+        // Internal notes are for staff who see the society's complaints.
+        boolean admin = access.hasPermission(c.getSocietyId(), Permission.COMPLAINT_VIEW);
         List<Refs.TimelineEvent> timeline = details
                 ? history.findByComplaintIdOrderByChangedAtAsc(c.getId()).stream().map(ComplaintStatusHistory::toTimeline).toList()
                 : List.of();

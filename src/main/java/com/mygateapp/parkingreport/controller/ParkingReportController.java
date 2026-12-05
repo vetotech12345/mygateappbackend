@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/parking/reports")
 @Tag(name = "Parking reports", description = "Society-scoped parking reports (administrators; PARKING_REPORT_VIEW)")
-@PreAuthorize("hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')")
+@PreAuthorize("hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')")
 public class ParkingReportController {
 
     private final ParkingReportService reports;

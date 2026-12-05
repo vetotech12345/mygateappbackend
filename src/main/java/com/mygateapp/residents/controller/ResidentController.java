@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Residents", description = "Residents (flat memberships), approvals, move-outs and family members")
 public class ResidentController {
 
-    private static final String ADMINS = "hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN')";
+    private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final ResidentService residentService;
 
@@ -51,7 +51,7 @@ public class ResidentController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('SOCIETY_ADMIN','SUPER_ADMIN','RESIDENT')")
+    @PreAuthorize("hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN','RESIDENT')")
     @Operation(summary = "Register a resident for a flat",
             description = "Admins create ACTIVE residents. A flat owner may add a co-resident or tenant, which stays PENDING "
                     + "until an admin approves it.")

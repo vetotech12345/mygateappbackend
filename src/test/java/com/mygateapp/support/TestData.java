@@ -65,10 +65,16 @@ public class TestData {
 
     @Transactional
     public SocietyMembership membership(UUID userId, UUID societyId, Role role, SocietyMembership.Status status) {
+        return membership(userId, societyId, role.name(), status);
+    }
+
+    /** Membership with any role code: a system role, a template (e.g. TREASURER) or a custom role. */
+    @Transactional
+    public SocietyMembership membership(UUID userId, UUID societyId, String roleCode, SocietyMembership.Status status) {
         SocietyMembership membership = new SocietyMembership();
         membership.setUserId(userId);
         membership.setSocietyId(societyId);
-        membership.setRole(role);
+        membership.setRoleCode(roleCode);
         membership.setStatus(status);
         return memberships.save(membership);
     }

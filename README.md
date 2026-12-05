@@ -7,8 +7,8 @@ React society-admin dashboard. Multi-society, PostgreSQL, Redis, JWT + refresh t
 | --- | --- |
 | Stack | Java 21 · Spring Boot 4.1.2 · Spring Security 7 (OAuth2 resource server, HS256 JWT) · Spring Data JPA / Hibernate 7 · Flyway · PostgreSQL 17 · Redis 7 · springdoc-openapi 3 · Firebase Admin SDK 9 |
 | Architecture | Modular monolith, package per feature (`com.mygateapp.<module>`) — see [docs/architecture.md](docs/architecture.md) |
-| Database | 58 tables, 9 Flyway migrations — see [docs/database.md](docs/database.md) and [docs/PARKING_DATABASE_DESIGN.md](docs/PARKING_DATABASE_DESIGN.md) |
-| API | Phase 1: 96 paths under `/api/v1` — see [docs/api-contracts.md](docs/api-contracts.md); vehicles & parking: [docs/PARKING_API_CONTRACTS.md](docs/PARKING_API_CONTRACTS.md); Swagger UI for both |
+| Database | 80 tables, 15 Flyway migrations — see [docs/database.md](docs/database.md) and [docs/PARKING_DATABASE_DESIGN.md](docs/PARKING_DATABASE_DESIGN.md) |
+| API | 219 paths under `/api/v1` — see [docs/api-contracts.md](docs/api-contracts.md); vehicles & parking (55 of them): [docs/PARKING_API_CONTRACTS.md](docs/PARKING_API_CONTRACTS.md); Swagger UI for all |
 | Flutter contract | [FLUTTER_BACKEND_API_MAPPING.md](FLUTTER_BACKEND_API_MAPPING.md) |
 
 ## Status
@@ -17,7 +17,8 @@ React society-admin dashboard. Multi-society, PostgreSQL, Redis, JWT + refresh t
 | --- | --- |
 | All 12 Phase 1 modules (auth, societies, structure, residents, guards/gates, visitors, deliveries, domestic staff, complaints, notices, notifications, reports/audit) | Implemented and covered by automated tests |
 | Vehicles & parking (V9): society parking settings, vehicle registry and approval, areas, slots, allocations, permits, resident and visitor parking requests, gate verification / entry / exit, pricing, quotes, manual and gate payments, receipts, refunds, waivers, reports, notifications, jobs | Implemented and covered by automated tests. **Online payments are not available** (no provider; interface only). Flutter / React parking integration **not tested end to end** — see [docs/FLUTTER_PARKING_API_MAPPING.md](docs/FLUTTER_PARKING_API_MAPPING.md) and [docs/REACT_ADMIN_PARKING_API_MAPPING.md](docs/REACT_ADMIN_PARKING_API_MAPPING.md) |
-| Automated tests | **171 tests** (JUnit 5, Mockito, Spring Boot Test, Testcontainers PostgreSQL + Redis) — all passing |
+| Configurable roles (V13–V15): 17 predefined roles (Super Admin, Society Admin, Resident, Guard and 13 staff templates such as Treasurer, Accountant, Auditor, Read-Only Admin, Helpdesk Manager), custom roles per society, one permission per operation (view, create, edit, delete, approve, assign, manage, export), role management API that refuses privilege escalation and self-change and audits every change | Implemented and covered by automated tests, plus a black-box role attack in CI ([scripts/security/](scripts/security/README.md)). The dashboard (safegatedashboard) has the Roles page and shows only the actions a role may take |
+| Automated tests | **307 tests** (JUnit 5, Mockito, Spring Boot Test, Testcontainers PostgreSQL + Redis) — all passing |
 | Local run | Verified with `mvnw spring-boot:run` and with the Docker image (`docker compose --profile app`): migrations, Redis, demo data and a 26-step live smoke test against the running server |
 | SMS (OTP) | Mock provider (dev) works. Twilio provider implemented but **not tested against the live Twilio API** |
 | Push (FCM) | Outbox, retries and token cleanup tested with the log provider; Firebase SDK initialisation tested with a generated key. **Real delivery not tested** (needs a Firebase project and device) |
@@ -27,6 +28,24 @@ React society-admin dashboard. Multi-society, PostgreSQL, Redis, JWT + refresh t
 
 Hostinger VPS setup (Docker Compose behind the host nginx, Docker Hub images, backups, auto-rollback) and GitHub Actions CI/CD: see
 [deploy/README.md](deploy/README.md). Authorization regression tests: [scripts/security/](scripts/security/README.md).
+
+### Rolling out configurable roles (V13–V15)
+
+- **Deploy the backend and the dashboard together**, backend first. The dashboard checks the V15 permission codes: with
+  an older backend it hides the actions guarded by them, and an older dashboard hides them with this backend.
+- Flyway applies V13–V15 on start-up; there are no manual steps. Each old permission became all of its replacements,
+  and the templates were then aligned with their descriptions. The only access taken away: the Accountant no longer
+  waives bills (the Treasurer and Society Admin do). The Accountant now also records parking payments, and the
+  Read-Only Admin and Auditor see more modules. Codes and operations:
+  [docs/api-contracts.md](docs/api-contracts.md#permissions).
+- Predefined roles belong to the platform: only a super admin edits the templates, and nobody edits the built-in roles
+  (Super Admin, Society Admin, Resident, Guard). Society admins copy a template, or start from scratch, to make a custom
+  role for their society, and can hand out only permissions they hold themselves.
+- The dashboard shows the CSV export buttons only to roles holding `REPORT_EXPORT` (before V15, to everyone who could
+  open the page); V15 gave it to the staff roles that see reports, except the Read-Only Admin. It is a dashboard
+  permission: the data is guarded by each module's view permission (there is no export endpoint).
+- Migrations do not roll back, and an image from before V13 does not know the new roles and permission codes. If a
+  deploy rolls back after the migrations ran, deploy a fixed image soon rather than staying on the older one.
 
 ## Quick start (Windows)
 
@@ -131,9 +150,17 @@ run downloads the images. No test touches a shared or production database.
 | `VehicleRegistrationIT` | Vehicle registration, number validation, duplicates, per-flat limit, submit/approve/reject/suspend, re-approval after a number change (slot and permits suspended), resident scoping |
 | `ParkingInventoryIT` | Society parking settings and isolation, `/societies/my`, areas and slots, slot state dimensions, overlapping and **concurrent** allocations, the database exclusion constraint, transfer/cancel, availability |
 | `ParkingGateIT` | Resident, society and visitor vehicle entry/exit, permit requirement, single-use verifications, **concurrent duplicate entry**, idempotent retries, visitor-approval integration, guard toggle and duty, emergency override, overstay job, retention of visitor data, cross-society gate isolation |
-| `ParkingPaymentIT` | Paid sessions, server quotes, payment before exit, gate and office payments, receipts, stale quotes and client amounts rejected, payment history immutability, refunds, waivers, paid monthly permits, reports |
+| `ParkingPaymentIT` | Paid sessions, server quotes, payment before exit, gate and office payments, receipts, stale quotes and client amounts rejected, payment history immutability, refunds, waivers, paid monthly permits, reports, accountants record payments but only treasurers refund or waive |
 | `ParkingMigrationIT` | Upgrade path: a V8 database with Phase 1 data migrates to V9 with data intact and the new constraints enforced |
+| `RbacCatalogIT` | Permission catalogue and predefined roles (V13–V15): every permission on the matrix, templates seeded as system roles, original roles keep their access, admins hold every society permission, only finance roles handle money and only approvers waive, read-only templates change nothing, the V15 split, and database checks that keep platform and app permissions off society roles and roles inside their society |
+| `ConfigurableRolesIT` | Staff roles at work: the Treasurer gets finance but not administration, the Read-Only Admin views but changes nothing, staff roles never reach another society, the Helpdesk Manager is notified of and assigned complaints, a resident who is also Treasurer keeps the resident app, deactivated or empty roles grant nothing, the super admin's platform permissions |
+| `FineGrainedPermissionsIT` | One permission per operation (V15): the Accountant keeps the books but only the Treasurer waives, assigning vs working on complaints, writing vs publishing notices, joining requests go to the approvers, vehicles registered by the office still need an approver, guards seen, recruited and posted separately, approving bookings vs setting up amenities |
+| `RoleManagementIT` | Role management API: custom roles belong to their society and give exactly their permissions until changed, nobody hands out permissions they do not hold, templates belong to the platform, only staff roles are handed out, a society always keeps an admin, a person's roles and effective permissions, the permission matrix |
+| `PermissionMatrixIT` | Each of 48 guarded dashboard operations needs exactly its own permission: refused while holding every other society permission, allowed with just that one (plus its module's view); the Read-Only Admin sees every module and, like the Auditor, changes nothing |
 | Unit tests | Gate movement rules, complaint transitions, mobile normalisation, file sniffing, flat numbering, production safety, production clock, **parking pricing** (grace, free minutes, daily cap, overstay, tax rounding), vehicle number formats |
+
+Black-box authorization tests against a running backend (cross-society, same-society and role attacks) run in the CI
+job `api-security`: see [scripts/security/](scripts/security/README.md).
 
 ## Docker
 
@@ -182,6 +209,7 @@ src/main/java/com/mygateapp/
 ├── MyGateAppApplication.java
 ├── config/          AppProperties, ProductionSafetyCheck, OpenAPI, JPA, async/scheduling
 ├── security/        SecurityConfig, JWT, AccessService (tenant + permission checks), roles/permissions
+├── rbac/            configurable roles: templates, custom roles, assignments, permission catalogue (/roles, /permissions)
 ├── common/          base entities, paging, gate-movement policy, rate limiting, idempotency, helpers
 ├── exception/       ErrorCode, ApiException, GlobalExceptionHandler
 ├── auth/            OTP, SMS providers, refresh sessions, /auth/*
@@ -206,7 +234,7 @@ src/main/java/com/mygateapp/
 ├── parkingpayment/  rate plans, pricing calculator, quotes, payments, receipts
 ├── parkingreport/   parking reports
 └── dev/             demo data seeder (dev profile only)
-src/main/resources/db/migration/   Flyway migrations V1–V9
+src/main/resources/db/migration/   Flyway migrations V1–V15
 ```
 
 ## Known limitations / next steps

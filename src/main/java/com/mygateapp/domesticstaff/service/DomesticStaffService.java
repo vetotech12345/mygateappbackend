@@ -93,7 +93,7 @@ public class DomesticStaffService {
     @Transactional
     public StaffDtos.StaffResponse create(StaffDtos.StaffRequest request) {
         UUID societyId = access.resolveSocietyId(request.societyId());
-        access.require(societyId, Permission.STAFF_MANAGE);
+        access.require(societyId, Permission.STAFF_CREATE);
         String mobile = MobileNumbers.normalize(MobileNumbers.DEFAULT_COUNTRY_CODE, request.mobile(), "mobile");
         if (staffRepository.existsBySocietyIdAndMobile(societyId, mobile)) {
             throw ApiException.field(ErrorCode.STAFF_MOBILE_TAKEN, "mobile", ErrorCode.STAFF_MOBILE_TAKEN.defaultMessage());
@@ -121,7 +121,7 @@ public class DomesticStaffService {
     @Transactional
     public StaffDtos.StaffResponse update(UUID id, StaffDtos.StaffRequest request) {
         DomesticStaff staff = requireStaff(id);
-        access.require(staff.getSocietyId(), Permission.STAFF_MANAGE);
+        access.require(staff.getSocietyId(), Permission.STAFF_EDIT);
         String mobile = MobileNumbers.normalize(MobileNumbers.DEFAULT_COUNTRY_CODE, request.mobile(), "mobile");
         if (!mobile.equals(staff.getMobile()) && staffRepository.existsBySocietyIdAndMobile(staff.getSocietyId(), mobile)) {
             throw ApiException.field(ErrorCode.STAFF_MOBILE_TAKEN, "mobile", ErrorCode.STAFF_MOBILE_TAKEN.defaultMessage());
@@ -146,7 +146,7 @@ public class DomesticStaffService {
     @Transactional
     public StaffDtos.StaffResponse updateStatus(UUID id, StatusRequest request) {
         DomesticStaff staff = requireStaff(id);
-        access.require(staff.getSocietyId(), Permission.STAFF_MANAGE);
+        access.require(staff.getSocietyId(), Permission.STAFF_EDIT);
         ActiveStatus previous = staff.getStatus();
         staff.setStatus(request.status());
         audit.record(staff.getSocietyId(), "STAFF_STATUS_CHANGED", "DOMESTIC_STAFF", id,
@@ -158,8 +158,13 @@ public class DomesticStaffService {
     @Transactional
     public StaffDtos.StaffResponse uploadPhoto(UUID id, MultipartFile photo) {
         DomesticStaff staff = requireStaff(id);
-        access.require(staff.getSocietyId(), Permission.STAFF_MANAGE);
         UUID previous = staff.getPhotoFileId();
+        // The first photo is part of registering someone; replacing a photo (the face the gate checks) is an edit.
+        boolean firstPhotoOfOwnEntry = previous == null && access.currentUserId().equals(staff.getCreatedBy())
+                && access.hasPermission(staff.getSocietyId(), Permission.STAFF_CREATE);
+        if (!firstPhotoOfOwnEntry) {
+            access.require(staff.getSocietyId(), Permission.STAFF_EDIT);
+        }
         StoredFile stored = files.storeImage(photo, StoredFile.Purpose.STAFF_PHOTO, staff.getSocietyId(), access.currentUserId());
         staff.setPhotoFileId(stored.getId());
         staffRepository.flush();
