@@ -94,6 +94,10 @@ app:
     # Demo/review numbers that always get OTP_TEST_CODE and no SMS. Comma-separated; 10 digits = +91, or +<cc><number>.
     test-numbers: ${OTP_TEST_NUMBERS:}
     test-code: ${OTP_TEST_CODE:}
+    # OTP bypass switch. true = EVERY number gets OTP_BYPASS_CODE and no SMS is sent (demos/staging: anyone who knows
+    # the code can sign in as any user). false (default) = normal OTP by SMS.
+    bypass-enabled: ${OTP_BYPASS_ENABLED:false}
+    bypass-code: ${OTP_BYPASS_CODE:}
   sms:
     provider: ${SMS_PROVIDER:none}      # none | mock (dev/test only) | twilio
     account-id: ${SMS_ACCOUNT_ID:}

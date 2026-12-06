@@ -48,7 +48,9 @@ public record AppProperties(
             @Min(1) int maxRequestsPerIpPerHour,
             String fixedCode,
             List<String> testNumbers,
-            String testCode) {
+            String testCode,
+            boolean bypassEnabled,
+            String bypassCode) {
     }
 
     /** SMS delivery: {@code mock} (dev/test only) or {@code twilio}. */

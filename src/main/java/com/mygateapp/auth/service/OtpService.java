@@ -61,6 +61,11 @@ public class OtpService {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /** True when OTP_BYPASS_ENABLED is on: every number gets OTP_BYPASS_CODE and no SMS. */
+    boolean bypassEnabled() {
+        return config.bypassEnabled();
+    }
+
     /** True for the configured demo/review numbers: fixed code, no SMS. */
     boolean isTestNumber(String countryCode, String mobile) {
         return testSubjects.contains(countryCode + mobile);
@@ -91,8 +96,10 @@ public class OtpService {
 
     public Challenge issue(String countryCode, String mobile) {
         String subject = subject(countryCode, mobile);
-        boolean testNumber = isTestNumber(countryCode, mobile);
-        String code = testNumber ? config.testCode()
+        boolean bypass = config.bypassEnabled();
+        boolean testNumber = !bypass && isTestNumber(countryCode, mobile);
+        String code = bypass ? config.bypassCode()
+                : testNumber ? config.testCode()
                 : StringUtils.hasText(config.fixedCode()) ? config.fixedCode() : Hashing.randomDigits(config.length());
         String requestId = UUID.randomUUID().toString();
         String requestKey = "otp:req:" + requestId;
@@ -109,7 +116,7 @@ public class OtpService {
         } catch (DataAccessException e) {
             throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE);
         }
-        if (testNumber) {
+        if (bypass || testNumber) {
             return new Challenge(requestId, config.resendCooldown().toSeconds(), config.ttl().toSeconds());
         }
         try {

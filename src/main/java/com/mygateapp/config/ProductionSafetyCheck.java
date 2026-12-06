@@ -34,6 +34,7 @@ public class ProductionSafetyCheck implements InitializingBean {
             throw new IllegalStateException("app.jwt.secret (JWT_SECRET) must be at least " + MIN_SECRET_BYTES + " bytes long");
         }
         checkTestNumbers(properties.otp());
+        checkBypass(properties.otp());
         boolean production = Arrays.asList(environment.getActiveProfiles()).contains("prod");
         if (!production) {
             if (StringUtils.hasText(properties.otp().fixedCode())) {
@@ -54,6 +55,21 @@ public class ProductionSafetyCheck implements InitializingBean {
         if (origins != null && origins.stream().anyMatch(o -> o.contains("*"))) {
             throw new IllegalStateException("Wildcard CORS origins are not allowed with the prod profile");
         }
+    }
+
+    /**
+     * OTP_BYPASS_ENABLED=true lets every number sign in with OTP_BYPASS_CODE and sends no SMS. Allowed in every profile
+     * (it is how demo and staging servers are opened up), but only with a proper code, and always logged loudly.
+     */
+    static void checkBypass(AppProperties.Otp otp) {
+        if (!otp.bypassEnabled()) {
+            return;
+        }
+        if (otp.bypassCode() == null || !otp.bypassCode().matches("\\d{" + otp.length() + "}")) {
+            throw new IllegalStateException("OTP_BYPASS_ENABLED=true needs OTP_BYPASS_CODE of exactly " + otp.length() + " digits");
+        }
+        log.warn("OTP BYPASS IS ON (OTP_BYPASS_ENABLED=true): no SMS is sent and anyone who knows OTP_BYPASS_CODE can sign "
+                + "in as ANY user, including admins. Set OTP_BYPASS_ENABLED=false to restore normal OTP.");
     }
 
     private static final int MAX_TEST_NUMBERS = 10;

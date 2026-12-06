@@ -70,11 +70,13 @@ Read & Write access token banao.
 | `SAFEGATE_SMS_API_KEY` | backend | Twilio Auth Token |
 | `SAFEGATE_SMS_SENDER_ID` | backend | Twilio number (`+1…`) ya Messaging Service SID (`MG…`) |
 | `SAFEGATE_FIREBASE_JSON_B64` | backend, optional | `base64 -w0 firebase-service-account.json` — set hote hi push = firebase |
+| `SAFEGATE_OTP_BYPASS_CODE` | backend, optional | 6 digit code; sirf tab use hota hai jab `SAFEGATE_OTP_BYPASS_ENABLED=true` |
 
 | Variable | Repo | Value |
 |---|---|---|
 | `DEPLOY_ENABLED` | dono | `true` (tab tak image/deploy jobs skip) |
 | `SAFEGATE_ACME_EMAIL` | backend, optional | Let's Encrypt expiry mails ke liye |
+| `SAFEGATE_OTP_BYPASS_ENABLED` | backend, optional | `true` = kisi number pe SMS nahi, sab `SAFEGATE_OTP_BYPASS_CODE` se login (demo/staging). `false`/unset = normal OTP. Badal ke workflow dobara chalao. |
 
 Domains ke defaults workflow me hain (upar wale mytripsafar.com subdomains); kuch set nahi karna.
 Optional: Settings → Environments → `production` → Required reviewers (har prod deploy approval maangega).
