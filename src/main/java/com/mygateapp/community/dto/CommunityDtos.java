@@ -69,6 +69,8 @@ public final class CommunityDtos {
             Instant createdAt,
             Instant closesAt,
             Instant closedEarlyAt,
+            /** Who closed it early: the creator or someone from the office. */
+            Refs.UserRef closedEarlyBy,
             UUID myOptionId) {
     }
 
@@ -90,7 +92,14 @@ public final class CommunityDtos {
             @Max(value = 10, message = "people must be 0-10") Integer people) {
     }
 
-    /** {@code myPeople} is the caller's head count, null when not going. */
+    /** Office cancel: a reason for residents is required. The organizer may give one. */
+    public record CancelEventRequest(@Size(max = 200, message = "Keep the reason under 200 characters") String reason) {
+    }
+
+    /**
+     * {@code myPeople} is the caller's head count, null when not going. {@code goingCount} counts people,
+     * {@code rsvpCount} households.
+     */
     public record EventResponse(
             UUID id,
             String title,
@@ -103,6 +112,10 @@ public final class CommunityDtos {
             Instant createdAt,
             boolean cancelled,
             long goingCount,
+            long rsvpCount,
+            Instant cancelledAt,
+            Refs.UserRef cancelledBy,
+            String cancellationReason,
             Integer myPeople) {
     }
 }

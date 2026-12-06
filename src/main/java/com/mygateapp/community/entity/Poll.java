@@ -41,6 +41,11 @@ public class Poll extends VersionedEntity {
     @Column(name = "closed_early_at")
     private Instant closedEarlyAt;
 
+    /** The creator, or someone from the office who closed it. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "closed_early_by")
+    private User closedEarlyBy;
+
     @OneToMany(mappedBy = "poll", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("position")
     private List<PollOption> options = new ArrayList<>();

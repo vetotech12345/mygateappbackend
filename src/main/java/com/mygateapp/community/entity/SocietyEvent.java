@@ -54,6 +54,14 @@ public class SocietyEvent extends VersionedEntity {
     @Column(name = "cancelled_at")
     private Instant cancelledAt;
 
+    /** The organizer, or someone from the office who cancelled it. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "cancelled_by")
+    private User cancelledBy;
+
+    @Column(name = "cancellation_reason", length = 200)
+    private String cancellationReason;
+
     /** RSVPs are accepted until the event is cancelled or over. */
     public boolean isOpenAt(Instant now) {
         return cancelledAt == null && now.isBefore(endsAt);

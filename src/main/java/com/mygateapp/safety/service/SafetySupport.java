@@ -71,11 +71,11 @@ public class SafetySupport {
     }
 
     /**
-     * Society-wide readers (guards on the gate log) see every item; residents see their own flats only.
-     * Returns null for society-wide access, else the caller's flat ids in the society.
+     * Society-wide readers (guards on the gate log, the office with its log permission) see every item; residents see
+     * their own flats only. Returns null for society-wide access, else the caller's flat ids in the society.
      */
-    public Collection<UUID> visibleFlats(UUID societyId, Permission societyWide, Permission own) {
-        if (access.hasPermission(societyId, societyWide)) {
+    public Collection<UUID> visibleFlats(UUID societyId, Permission own, Permission... societyWide) {
+        if (access.hasAnyPermission(societyId, societyWide)) {
             return null;
         }
         if (!access.hasPermission(societyId, own)) {

@@ -23,13 +23,15 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Resident community features of the Flutter app: directory, polls, events and app feedback. */
+/** Resident community features of the Flutter app: directory, polls, events and app feedback; office moderation. */
 @RestController
 @RequestMapping("/api/v1")
 @Tag(name = "Community", description = "Resident directory, polls, events and app feedback")
 public class CommunityController {
 
     private static final String RESIDENT = "hasRole('RESIDENT')";
+    /** Residents, and the office moderating polls and events (COMMUNITY_VIEW / COMMUNITY_MODERATE decide in the service). */
+    private static final String RESIDENT_OR_OFFICE = "hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final DirectoryService directory;
     private final PollService polls;
@@ -77,7 +79,7 @@ public class CommunityController {
     // --------------------------------------------------------------------- polls
 
     @GetMapping("/polls")
-    @PreAuthorize(RESIDENT)
+    @PreAuthorize(RESIDENT_OR_OFFICE)
     @Operation(summary = "OPEN (closing soonest first, default) or CLOSED (most recent first). myOptionId is the caller's vote")
     public PageResponse<CommunityDtos.PollResponse> polls(@RequestParam(required = false) CommunityDtos.PollScope scope,
                                                           @RequestParam(required = false) Integer page,
@@ -86,7 +88,7 @@ public class CommunityController {
     }
 
     @GetMapping("/polls/{id}")
-    @PreAuthorize(RESIDENT)
+    @PreAuthorize(RESIDENT_OR_OFFICE)
     public CommunityDtos.PollResponse poll(@PathVariable UUID id) {
         return polls.get(id);
     }
@@ -107,8 +109,8 @@ public class CommunityController {
     }
 
     @PostMapping("/polls/{id}/close")
-    @PreAuthorize(RESIDENT)
-    @Operation(summary = "Creator only: close the poll early")
+    @PreAuthorize(RESIDENT_OR_OFFICE)
+    @Operation(summary = "The creator, or the office (COMMUNITY_MODERATE): close the poll early")
     public CommunityDtos.PollResponse closePoll(@PathVariable UUID id) {
         return polls.close(id);
     }
@@ -116,7 +118,7 @@ public class CommunityController {
     // -------------------------------------------------------------------- events
 
     @GetMapping("/events")
-    @PreAuthorize(RESIDENT)
+    @PreAuthorize(RESIDENT_OR_OFFICE)
     @Operation(summary = "UPCOMING (not ended, soonest first, default) or PAST (most recent first)")
     public PageResponse<CommunityDtos.EventResponse> events(@RequestParam(required = false) CommunityDtos.EventScope scope,
                                                             @RequestParam(required = false) Integer page,
@@ -125,7 +127,7 @@ public class CommunityController {
     }
 
     @GetMapping("/events/{id}")
-    @PreAuthorize(RESIDENT)
+    @PreAuthorize(RESIDENT_OR_OFFICE)
     public CommunityDtos.EventResponse event(@PathVariable UUID id) {
         return events.get(id);
     }
@@ -146,10 +148,12 @@ public class CommunityController {
     }
 
     @PostMapping("/events/{id}/cancel")
-    @PreAuthorize(RESIDENT)
-    @Operation(summary = "Organizer only: cancel the event and tell everyone who RSVP'd (EVENT)")
-    public CommunityDtos.EventResponse cancelEvent(@PathVariable UUID id) {
-        return events.cancel(id);
+    @PreAuthorize(RESIDENT_OR_OFFICE)
+    @Operation(summary = "The organizer, or the office (COMMUNITY_MODERATE, reason required): cancel the event and tell "
+            + "everyone who RSVP'd (EVENT)")
+    public CommunityDtos.EventResponse cancelEvent(@PathVariable UUID id,
+                                                   @Valid @RequestBody(required = false) CommunityDtos.CancelEventRequest request) {
+        return events.cancel(id, request);
     }
 
     // ------------------------------------------------------------------ feedback

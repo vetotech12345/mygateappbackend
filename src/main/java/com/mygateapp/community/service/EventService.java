@@ -1,5 +1,6 @@
 package com.mygateapp.community.service;
 
+import com.mygateapp.audit.service.AuditService;
 import com.mygateapp.common.Pages;
 import com.mygateapp.common.Strings;
 import com.mygateapp.common.dto.PageResponse;
@@ -20,6 +21,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -32,7 +34,10 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Society events announced by residents, with head-count RSVPs. Residents only. */
+/**
+ * Society events announced by residents, with head-count RSVPs. The office reads events with COMMUNITY_VIEW and
+ * cancels one with COMMUNITY_MODERATE, giving residents a reason.
+ */
 @Service
 public class EventService {
 
@@ -50,18 +55,20 @@ public class EventService {
     private final SocietyResidents residents;
     private final NotificationService notifications;
     private final AccessService access;
+    private final AuditService audit;
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate namedJdbc;
     private final Clock clock;
 
     public EventService(SocietyEventRepository events, UserRepository users, SocietyResidents residents,
-                        NotificationService notifications, AccessService access, JdbcTemplate jdbc,
-                        NamedParameterJdbcTemplate namedJdbc, Clock clock) {
+                        NotificationService notifications, AccessService access, AuditService audit,
+                        JdbcTemplate jdbc, NamedParameterJdbcTemplate namedJdbc, Clock clock) {
         this.events = events;
         this.users = users;
         this.residents = residents;
         this.notifications = notifications;
         this.access = access;
+        this.audit = audit;
         this.jdbc = jdbc;
         this.namedJdbc = namedJdbc;
         this.clock = clock;
@@ -70,13 +77,13 @@ public class EventService {
     @Transactional(readOnly = true)
     public PageResponse<CommunityDtos.EventResponse> list(CommunityDtos.EventScope scope, Integer page, Integer size) {
         UUID societyId = access.currentSocietyId();
-        access.require(societyId, Permission.COMMUNITY_PARTICIPATE);
+        access.requireAny(societyId, Permission.COMMUNITY_PARTICIPATE, Permission.COMMUNITY_VIEW);
         Instant now = clock.instant();
         Page<SocietyEvent> result = scope == CommunityDtos.EventScope.PAST
                 ? events.findPast(societyId, now, Pages.of(page, size))
                 : events.findUpcoming(societyId, now, Pages.of(page, size));
         List<UUID> ids = result.getContent().stream().map(SocietyEvent::getId).toList();
-        Map<UUID, Long> going = goingCounts(ids);
+        Map<UUID, long[]> going = goingCounts(ids);
         Map<UUID, Integer> mine = myPeople(ids);
         return PageResponse.of(result, e -> toResponse(e, going, mine));
     }
@@ -84,7 +91,8 @@ public class EventService {
     @Transactional(readOnly = true)
     public CommunityDtos.EventResponse get(UUID id) {
         SocietyEvent event = events.findById(id).orElseThrow(() -> new ApiException(ErrorCode.EVENT_NOT_FOUND));
-        requireParticipant(event);
+        access.ensureInScope(event.getSocietyId(), ErrorCode.EVENT_NOT_FOUND);
+        access.requireAny(event.getSocietyId(), Permission.COMMUNITY_PARTICIPATE, Permission.COMMUNITY_VIEW);
         return toResponse(event);
     }
 
@@ -150,23 +158,47 @@ public class EventService {
         return toResponse(event);
     }
 
-    /** Organizer only. Tells everyone who RSVP'd. */
+    /**
+     * The organizer, or the office (COMMUNITY_MODERATE, with a reason for residents), cancels the event. Tells everyone
+     * who RSVP'd, and the organizer when the office cancelled it.
+     */
     @Transactional
-    public CommunityDtos.EventResponse cancel(UUID id) {
-        SocietyEvent event = lock(id);
+    public CommunityDtos.EventResponse cancel(UUID id, CommunityDtos.CancelEventRequest request) {
+        SocietyEvent event = events.findByIdForUpdate(id).orElseThrow(() -> new ApiException(ErrorCode.EVENT_NOT_FOUND));
+        UUID societyId = event.getSocietyId();
+        access.ensureInScope(societyId, ErrorCode.EVENT_NOT_FOUND);
+        access.requireAny(societyId, Permission.COMMUNITY_PARTICIPATE, Permission.COMMUNITY_MODERATE);
         UUID userId = access.currentUserId();
-        if (!event.getOrganizer().getId().equals(userId)) {
+        boolean organizer = event.getOrganizer().getId().equals(userId)
+                && access.hasPermission(societyId, Permission.COMMUNITY_PARTICIPATE);
+        if (!organizer && !access.hasPermission(societyId, Permission.COMMUNITY_MODERATE)) {
             throw new ApiException(ErrorCode.NOT_EVENT_ORGANIZER);
+        }
+        String reason = request == null ? null : Strings.trimToNull(request.reason());
+        if (!organizer && reason == null) {
+            throw ApiException.field("reason", "Give a reason for residents");
         }
         if (!event.isOpenAt(clock.instant())) {
             throw new ApiException(ErrorCode.EVENT_CLOSED);
         }
         event.setCancelledAt(clock.instant());
-        List<UUID> attendees = jdbc.queryForList("SELECT user_id FROM event_rsvps WHERE event_id = ? AND user_id <> ?",
-                UUID.class, event.getId(), userId);
-        notifications.notifyUsers(attendees, event.getSocietyId(), NotificationType.EVENT,
-                "Event cancelled: " + event.getTitle(), event.getOrganizer().displayName() + " cancelled this event.",
-                Notification.ReferenceType.EVENT, event.getId());
+        event.setCancelledBy(currentUser());
+        event.setCancellationReason(reason);
+        List<UUID> told = new ArrayList<>(jdbc.queryForList(
+                "SELECT user_id FROM event_rsvps WHERE event_id = ? AND user_id <> ?", UUID.class, event.getId(), userId));
+        if (organizer) {
+            notifications.notifyUsers(told, societyId, NotificationType.EVENT, "Event cancelled: " + event.getTitle(),
+                    reason != null ? reason : event.getOrganizer().displayName() + " cancelled this event.",
+                    Notification.ReferenceType.EVENT, event.getId());
+        } else {
+            if (!told.contains(event.getOrganizer().getId())) {
+                told.add(event.getOrganizer().getId());
+            }
+            notifications.notifyUsers(told, societyId, NotificationType.EVENT, "Event cancelled: " + event.getTitle(),
+                    "Cancelled by the society office: " + reason, Notification.ReferenceType.EVENT, event.getId());
+            audit.record(societyId, "EVENT_CANCELLED", "EVENT", event.getId(), "Cancelled event: " + event.getTitle(),
+                    Map.of("reason", reason));
+        }
         return toResponse(event);
     }
 
@@ -190,15 +222,17 @@ public class EventService {
                 """, eventId, userId, people, Timestamp.from(clock.instant()));
     }
 
-    private Map<UUID, Long> goingCounts(Collection<UUID> eventIds) {
-        Map<UUID, Long> counts = new HashMap<>();
+    /** Per event: {people going, households that RSVP'd}. */
+    private Map<UUID, long[]> goingCounts(Collection<UUID> eventIds) {
+        Map<UUID, long[]> counts = new HashMap<>();
         if (eventIds.isEmpty()) {
             return counts;
         }
-        namedJdbc.query("SELECT event_id, SUM(people) FROM event_rsvps WHERE event_id IN (:ids) GROUP BY event_id",
+        namedJdbc.query(
+                "SELECT event_id, SUM(people), COUNT(*) FROM event_rsvps WHERE event_id IN (:ids) GROUP BY event_id",
                 new MapSqlParameterSource("ids", eventIds),
                 rs -> {
-                    counts.put(rs.getObject(1, UUID.class), rs.getLong(2));
+                    counts.put(rs.getObject(1, UUID.class), new long[] {rs.getLong(2), rs.getLong(3)});
                 });
         return counts;
     }
@@ -221,11 +255,15 @@ public class EventService {
         return toResponse(event, goingCounts(ids), myPeople(ids));
     }
 
-    private static CommunityDtos.EventResponse toResponse(SocietyEvent e, Map<UUID, Long> going, Map<UUID, Integer> mine) {
+    private static CommunityDtos.EventResponse toResponse(SocietyEvent e, Map<UUID, long[]> going, Map<UUID, Integer> mine) {
         User organizer = e.getOrganizer();
+        User cancelledBy = e.getCancelledBy();
+        long[] counts = going.getOrDefault(e.getId(), new long[] {0, 0});
         return new CommunityDtos.EventResponse(e.getId(), e.getTitle(), e.getDescription(), e.getCategory(), e.getVenue(),
                 e.getStartsAt(), e.getEndsAt(), new Refs.UserRef(organizer.getId(), organizer.displayName()),
-                e.getCreatedAt(), e.getCancelledAt() != null, going.getOrDefault(e.getId(), 0L), mine.get(e.getId()));
+                e.getCreatedAt(), e.getCancelledAt() != null, counts[0], counts[1], e.getCancelledAt(),
+                cancelledBy == null ? null : new Refs.UserRef(cancelledBy.getId(), cancelledBy.displayName()),
+                e.getCancellationReason(), mine.get(e.getId()));
     }
 
     private User currentUser() {

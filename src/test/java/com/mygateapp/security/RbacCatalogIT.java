@@ -87,6 +87,10 @@ class RbacCatalogIT extends IntegrationTest {
 
     private static final Set<String> ROLE_ADMINISTRATION = Set.of("ROLE_VIEW", "ROLE_MANAGE", "ROLE_ASSIGN");
 
+    /** V16: the office on emergency alerts, the gate pass log and polls & events. */
+    private static final Set<String> OFFICE_SAFETY_AND_COMMUNITY = Set.of("EMERGENCY_ALERT_VIEW", "EMERGENCY_ALERT_MANAGE",
+            "GATE_PASS_LOG_VIEW", "COMMUNITY_VIEW", "COMMUNITY_MODERATE");
+
     private static final List<String> NEW_TEMPLATES = List.of(
             "COMMUNITY_ADMIN", "SOCIETY_MANAGER", "PRESIDENT", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR",
             "SECURITY_ADMIN", "SECURITY_MANAGER", "HELPDESK_MANAGER", "FACILITY_MANAGER", "UTILITY_MANAGER",
@@ -102,8 +106,9 @@ class RbacCatalogIT extends IntegrationTest {
     void originalRolesKeepTheirPermissionsAndAdminsGainRoleManagement() {
         // Everything admins could do before, in V15's codes, plus role management.
         assertThat(granted("SUPER_ADMIN")).isEqualTo(union(PLATFORM_BEFORE_V13, afterV15(SOCIETY_ADMIN_BEFORE_V13),
-                ROLE_ADMINISTRATION, Set.of("PLATFORM_ROLE_MANAGE")));
-        assertThat(granted("SOCIETY_ADMIN")).isEqualTo(union(afterV15(SOCIETY_ADMIN_BEFORE_V13), ROLE_ADMINISTRATION));
+                ROLE_ADMINISTRATION, Set.of("PLATFORM_ROLE_MANAGE"), OFFICE_SAFETY_AND_COMMUNITY));
+        assertThat(granted("SOCIETY_ADMIN")).isEqualTo(union(afterV15(SOCIETY_ADMIN_BEFORE_V13), ROLE_ADMINISTRATION,
+                OFFICE_SAFETY_AND_COMMUNITY));
         assertThat(granted("RESIDENT")).isEqualTo(RESIDENT_BEFORE_V13);
         assertThat(granted("GUARD")).isEqualTo(GUARD_BEFORE_V13);
 

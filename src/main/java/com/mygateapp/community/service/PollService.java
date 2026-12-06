@@ -1,5 +1,6 @@
 package com.mygateapp.community.service;
 
+import com.mygateapp.audit.service.AuditService;
 import com.mygateapp.common.Pages;
 import com.mygateapp.common.dto.PageResponse;
 import com.mygateapp.common.dto.Refs;
@@ -38,7 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Society polls started by residents. One vote per resident, changeable while the poll is open; the creator can
- * close it early. Residents only.
+ * close it early. The office reads polls with COMMUNITY_VIEW and closes one early with COMMUNITY_MODERATE.
  */
 @Service
 public class PollService {
@@ -58,18 +59,20 @@ public class PollService {
     private final SocietyResidents residents;
     private final NotificationService notifications;
     private final AccessService access;
+    private final AuditService audit;
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate namedJdbc;
     private final Clock clock;
 
     public PollService(PollRepository polls, UserRepository users, SocietyResidents residents,
-                       NotificationService notifications, AccessService access, JdbcTemplate jdbc,
-                       NamedParameterJdbcTemplate namedJdbc, Clock clock) {
+                       NotificationService notifications, AccessService access, AuditService audit,
+                       JdbcTemplate jdbc, NamedParameterJdbcTemplate namedJdbc, Clock clock) {
         this.polls = polls;
         this.users = users;
         this.residents = residents;
         this.notifications = notifications;
         this.access = access;
+        this.audit = audit;
         this.jdbc = jdbc;
         this.namedJdbc = namedJdbc;
         this.clock = clock;
@@ -78,7 +81,7 @@ public class PollService {
     @Transactional(readOnly = true)
     public PageResponse<CommunityDtos.PollResponse> list(CommunityDtos.PollScope scope, Integer page, Integer size) {
         UUID societyId = access.currentSocietyId();
-        access.require(societyId, Permission.COMMUNITY_PARTICIPATE);
+        access.requireAny(societyId, Permission.COMMUNITY_PARTICIPATE, Permission.COMMUNITY_VIEW);
         Instant now = clock.instant();
         Page<Poll> result = scope == CommunityDtos.PollScope.CLOSED
                 ? polls.findClosed(societyId, now, Pages.of(page, size))
@@ -92,7 +95,8 @@ public class PollService {
     @Transactional(readOnly = true)
     public CommunityDtos.PollResponse get(UUID id) {
         Poll poll = polls.findById(id).orElseThrow(() -> new ApiException(ErrorCode.POLL_NOT_FOUND));
-        requireParticipant(poll);
+        access.ensureInScope(poll.getSocietyId(), ErrorCode.POLL_NOT_FOUND);
+        access.requireAny(poll.getSocietyId(), Permission.COMMUNITY_PARTICIPATE, Permission.COMMUNITY_VIEW);
         return toResponse(poll);
     }
 
@@ -143,11 +147,16 @@ public class PollService {
         return toResponse(poll);
     }
 
-    /** Creator only: closes the poll before {@code closesAt}. */
+    /** The creator, or the office (COMMUNITY_MODERATE), closes the poll before {@code closesAt}. */
     @Transactional
     public CommunityDtos.PollResponse close(UUID id) {
-        Poll poll = lock(id);
-        if (!poll.getCreatedBy().getId().equals(access.currentUserId())) {
+        Poll poll = polls.findByIdForUpdate(id).orElseThrow(() -> new ApiException(ErrorCode.POLL_NOT_FOUND));
+        UUID societyId = poll.getSocietyId();
+        access.ensureInScope(societyId, ErrorCode.POLL_NOT_FOUND);
+        access.requireAny(societyId, Permission.COMMUNITY_PARTICIPATE, Permission.COMMUNITY_MODERATE);
+        boolean creator = poll.getCreatedBy().getId().equals(access.currentUserId())
+                && access.hasPermission(societyId, Permission.COMMUNITY_PARTICIPATE);
+        if (!creator && !access.hasPermission(societyId, Permission.COMMUNITY_MODERATE)) {
             throw new ApiException(ErrorCode.NOT_POLL_CREATOR);
         }
         Instant now = clock.instant();
@@ -155,6 +164,14 @@ public class PollService {
             throw new ApiException(ErrorCode.POLL_CLOSED);
         }
         poll.setClosedEarlyAt(now);
+        poll.setClosedEarlyBy(currentUser());
+        if (!creator) {
+            notifications.notifyUsers(List.of(poll.getCreatedBy().getId()), societyId, NotificationType.POLL,
+                    "Your poll was closed by the society office", poll.getQuestion(), Notification.ReferenceType.POLL,
+                    poll.getId());
+            audit.record(societyId, "POLL_CLOSED_EARLY", "POLL", poll.getId(), "Closed poll early: " + poll.getQuestion(),
+                    Map.of());
+        }
         return toResponse(poll);
     }
 
@@ -228,9 +245,11 @@ public class PollService {
                     counts.getOrDefault(option.getId(), 0L)));
         }
         User creator = poll.getCreatedBy();
+        User closedBy = poll.getClosedEarlyBy();
         return new CommunityDtos.PollResponse(poll.getId(), poll.getQuestion(), options,
                 new Refs.UserRef(creator.getId(), creator.displayName()), poll.getCreatedAt(), poll.getClosesAt(),
-                poll.getClosedEarlyAt(), mine.get(poll.getId()));
+                poll.getClosedEarlyAt(), closedBy == null ? null : new Refs.UserRef(closedBy.getId(), closedBy.displayName()),
+                mine.get(poll.getId()));
     }
 
     private User currentUser() {

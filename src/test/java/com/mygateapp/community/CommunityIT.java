@@ -143,6 +143,59 @@ class CommunityIT extends IntegrationTest {
     }
 
     @Test
+    void officeModeratesPollsAndEvents() throws Exception {
+        JsonNode poll = sendOk("POST", "/api/v1/polls", Map.of("question", "Should we ban fireworks on the terrace?",
+                "options", List.of("Yes", "No"), "closesAt", clock.instant().plus(Duration.ofDays(2)).toString()),
+                world.resident101Token());
+        String pollId = poll.get("id").asString();
+        sendOk("POST", "/api/v1/polls/" + pollId + "/vote", Map.of("optionId", poll.get("options").get(0).get("id").asString()),
+                world.resident102Token());
+
+        // The office reads polls (it does not vote) and closes one early.
+        JsonNode open = sendOk("GET", "/api/v1/polls?scope=OPEN", null, world.adminToken());
+        assertThat(open.get("content")).hasSize(1);
+        assertThat(open.get("content").get(0).get("myOptionId").isNull()).isTrue();
+        assertThat(open.get("content").get(0).get("options").get(0).get("votes").asLong()).isEqualTo(1);
+        send("POST", "/api/v1/polls/" + pollId + "/vote", Map.of("optionId", poll.get("options").get(0).get("id").asString()),
+                world.adminToken()).andExpect(status().isForbidden());
+        JsonNode closed = sendOk("POST", "/api/v1/polls/" + pollId + "/close", null, world.adminToken());
+        assertThat(closed.get("closedEarlyAt").isNull()).isFalse();
+        assertThat(closed.get("closedEarlyBy").get("name").asString()).isNotEqualTo("Aarav Mehta");
+        assertThat(notificationTypes(world.resident101Token())).contains("POLL");
+        send("POST", "/api/v1/polls/" + pollId + "/close", null, world.adminToken())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("POLL_CLOSED"));
+
+        Instant starts = clock.instant().plus(Duration.ofDays(3));
+        String eventId = sendOk("POST", "/api/v1/events", Map.of("title", "Holi on the lawn", "description", "Organic colours",
+                "category", "FESTIVAL", "venue", "Clubhouse lawn", "startsAt", starts.toString(),
+                "endsAt", starts.plus(Duration.ofHours(3)).toString()), world.resident101Token()).get("id").asString();
+        sendOk("PUT", "/api/v1/events/" + eventId + "/rsvp", Map.of("people", 3), world.resident102Token());
+        JsonNode upcoming = sendOk("GET", "/api/v1/events?scope=UPCOMING", null, world.adminToken()).get("content").get(0);
+        assertThat(upcoming.get("goingCount").asLong()).isEqualTo(4);
+        assertThat(upcoming.get("rsvpCount").asLong()).isEqualTo(2);
+
+        // The office must give residents a reason.
+        send("POST", "/api/v1/events/" + eventId + "/cancel", null, world.adminToken())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("reason"));
+        JsonNode cancelled = sendOk("POST", "/api/v1/events/" + eventId + "/cancel",
+                Map.of("reason", "Lawn is being re-turfed"), world.adminToken());
+        assertThat(cancelled.get("cancelled").asBoolean()).isTrue();
+        assertThat(cancelled.get("cancellationReason").asString()).isEqualTo("Lawn is being re-turfed");
+        assertThat(cancelled.get("cancelledBy").isNull()).isFalse();
+        assertThat(cancelled.get("cancelledAt").isNull()).isFalse();
+        // The organizer and everyone who RSVP'd hear about it.
+        assertThat(notificationTypes(world.resident101Token()).stream().filter("EVENT"::equals).count()).isEqualTo(1);
+        assertThat(notificationTypes(world.resident102Token()).stream().filter("EVENT"::equals).count()).isEqualTo(2);
+        assertThat(sendOk("GET", "/api/v1/audit-logs", null, world.adminToken()).toString())
+                .contains("POLL_CLOSED_EARLY", "EVENT_CANCELLED");
+
+        // A guard is neither a resident nor the office.
+        send("GET", "/api/v1/polls", null, world.guardToken()).andExpect(status().isForbidden());
+    }
+
+    @Test
     void eventValidation() throws Exception {
         Instant starts = clock.instant().plus(Duration.ofDays(1));
         send("POST", "/api/v1/events", Map.of("title", "Yoga", "description", "", "category", "SPORTS", "venue", "Terrace",

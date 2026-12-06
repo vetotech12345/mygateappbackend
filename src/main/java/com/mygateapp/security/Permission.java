@@ -55,6 +55,12 @@ public enum Permission {
     GUARD_CREATE,
     GUARD_EDIT,
     GUARD_ASSIGN,
+    /** The office sees every SOS of the society (guards use EMERGENCY_RESPOND in the guard app). */
+    EMERGENCY_ALERT_VIEW,
+    /** The office acknowledges and resolves an SOS. */
+    EMERGENCY_ALERT_MANAGE,
+    /** Read-only gate pass and kid exit pass log. */
+    GATE_PASS_LOG_VIEW,
 
     // Finance
     BILL_VIEW,
@@ -79,6 +85,9 @@ public enum Permission {
     NOTICE_EDIT,
     NOTICE_DELETE,
     NOTICE_PUBLISH,
+    COMMUNITY_VIEW,
+    /** Closes polls early and cancels events (with a reason for residents). */
+    COMMUNITY_MODERATE,
 
     // Reports
     REPORT_VIEW,

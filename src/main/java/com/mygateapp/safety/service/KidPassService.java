@@ -36,7 +36,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Kid exit passes: a parent lets a child of the flat (a minor family member) leave in a time window; a guard on duty
- * with VISITOR_ENTRY records the exit and the return, and both notify the flat. Contract: Flutter
+ * with VISITOR_ENTRY records the exit and the return, and both notify the flat. The office reads the log with
+ * GATE_PASS_LOG_VIEW. Contract: Flutter
  * {@code docs/API_INTEGRATION.md} "Kid exit passes".
  */
 @Service
@@ -71,7 +72,8 @@ public class KidPassService {
     @Transactional(readOnly = true)
     public PageResponse<SafetyDtos.KidPassResponse> list(SafetyDtos.PassScope scope, Integer page, Integer size) {
         UUID societyId = access.currentSocietyId();
-        Collection<UUID> flatIds = support.visibleFlats(societyId, Permission.GATE_LOG_VIEW, Permission.KID_PASS_CREATE);
+        Collection<UUID> flatIds = support.visibleFlats(societyId, Permission.KID_PASS_CREATE,
+                Permission.GATE_LOG_VIEW, Permission.GATE_PASS_LOG_VIEW);
         boolean restrict = flatIds != null;
         Page<KidExitPass> result = scope == SafetyDtos.PassScope.PAST
                 ? passes.findPast(societyId, restrict, Ids.orNil(flatIds), Pages.of(page, size))
@@ -234,7 +236,7 @@ public class KidPassService {
 
     private void requireVisible(KidExitPass pass) {
         access.ensureInScope(pass.getSocietyId(), ErrorCode.KID_PASS_NOT_FOUND);
-        if (access.hasPermission(pass.getSocietyId(), Permission.GATE_LOG_VIEW)) {
+        if (access.hasAnyPermission(pass.getSocietyId(), Permission.GATE_LOG_VIEW, Permission.GATE_PASS_LOG_VIEW)) {
             return;
         }
         if (!access.isResidentOf(pass.getFlat().getId())) {

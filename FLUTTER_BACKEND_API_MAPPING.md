@@ -399,6 +399,13 @@ Migration `V10__resident_safety_and_community.sql`; tests `HouseholdIT`, `Commun
 | Kid exit passes | `GET /kid-exit-passes?scope=CURRENT\|PAST`, `GET /kid-exit-passes/{id}`, `POST /kid-exit-passes`, `POST /kid-exit-passes/{id}/cancel`, `/exit`, `/return` | parent creates / cancels; guard records exit / return | Child must be a minor family member of the flat; overlap 409; exit from 15 min before `validFrom`; sends `KID_EXIT_UPDATE`. |
 | Emergency alerts (SOS) | `GET /emergency-alerts?active=`, `GET /emergency-alerts/{id}`, `POST /emergency-alerts`, `POST /emergency-alerts/{id}/acknowledge`, `/respond`, `/resolve`, `/cancel` | resident raises / cancels; any guard of the society responds | One open alert per flat (409). `EMERGENCY_ALERT` to every guard (on or off duty) and the flat's other residents; `EMERGENCY_ALERT_UPDATE` on every change. Both mandatory (high-priority push). `Idempotency-Key` honoured. |
 
+V16 (2026-12-06) lets the society office use the same endpoints from the dashboard: it reads SOS, passes, polls and
+events, acknowledges / resolves an SOS (note required), closes polls and cancels events (reason required). See
+`docs/api-contracts.md` § Permissions. For the app: `PollResponse` gained `closedEarlyBy`, `EventResponse` gained
+`rsvpCount`, `cancelledAt`, `cancelledBy`, `cancellationReason`, and the organizer may send `{ "reason" }` with
+`POST /events/{id}/cancel` (optional). An SOS may now be acknowledged by the office (history: "Acknowledged by the
+society office").
+
 Notification types added: `EMERGENCY_ALERT`, `EMERGENCY_ALERT_UPDATE`, `KID_EXIT_UPDATE`, `GATE_PASS_UPDATE`, `POLL`,
 `EVENT`. `PUT /users/me/notification-preferences` now ignores type codes it does not know instead of failing with 400.
 

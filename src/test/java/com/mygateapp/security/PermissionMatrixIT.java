@@ -205,7 +205,31 @@ class PermissionMatrixIT extends IntegrationTest {
                         (t, id) -> send("GET", "/api/v1/admin/dashboard", null, t)),
                 read("AUDIT_VIEW", "read the audit log", NONE, (t, id) -> send("GET", "/api/v1/audit-logs", null, t)),
                 change("GATE_MANAGE", "add a gate", NONE, (t, id) -> send("POST", "/api/v1/gates",
-                        Map.of("name", "Service gate " + sequence.incrementAndGet()), t)));
+                        Map.of("name", "Service gate " + sequence.incrementAndGet()), t)),
+
+                read("EMERGENCY_ALERT_VIEW", "list every SOS", NONE,
+                        (t, id) -> send("GET", "/api/v1/emergency-alerts", null, t)),
+                read("EMERGENCY_ALERT_VIEW", "open an SOS", this::sos,
+                        (t, id) -> send("GET", "/api/v1/emergency-alerts/" + id, null, t)),
+                change("EMERGENCY_ALERT_MANAGE", "acknowledge an SOS", this::sos,
+                        (t, id) -> send("POST", "/api/v1/emergency-alerts/" + id + "/acknowledge", null, t)),
+                change("EMERGENCY_ALERT_MANAGE", "resolve an SOS", this::sos, (t, id) -> send("POST",
+                        "/api/v1/emergency-alerts/" + id + "/resolve", Map.of("note", "Ambulance called"), t)),
+
+                read("GATE_PASS_LOG_VIEW", "list gate passes", NONE,
+                        (t, id) -> send("GET", "/api/v1/gate-passes", null, t)),
+                read("GATE_PASS_LOG_VIEW", "open a gate pass", this::gatePass,
+                        (t, id) -> send("GET", "/api/v1/gate-passes/" + id, null, t)),
+                read("GATE_PASS_LOG_VIEW", "list kid exit passes", NONE,
+                        (t, id) -> send("GET", "/api/v1/kid-exit-passes?scope=PAST", null, t)),
+
+                read("COMMUNITY_VIEW", "list polls", NONE, (t, id) -> send("GET", "/api/v1/polls", null, t)),
+                read("COMMUNITY_VIEW", "open a poll", this::poll, (t, id) -> send("GET", "/api/v1/polls/" + id, null, t)),
+                read("COMMUNITY_VIEW", "list events", NONE, (t, id) -> send("GET", "/api/v1/events", null, t)),
+                change("COMMUNITY_MODERATE", "close someone's poll early", this::poll,
+                        (t, id) -> send("POST", "/api/v1/polls/" + id + "/close", null, t)),
+                change("COMMUNITY_MODERATE", "cancel someone's event", this::event, (t, id) -> send("POST",
+                        "/api/v1/events/" + id + "/cancel", Map.of("reason", "Clubhouse under repair"), t)));
     }
 
     /** A guarded operation: the permission it needs, fresh data to run it on, and the call. */
@@ -340,6 +364,35 @@ class PermissionMatrixIT extends IntegrationTest {
                 "endsAt", day.atTime(15, 0).atZone(IST).toInstant().toString(), "guests", 20), residentToken);
         assertThat(booking.get("status").asString()).isEqualTo("PENDING");
         return id(booking);
+    }
+
+    /** An SOS from A-101; an earlier one still open is cancelled first (one open alert per flat). */
+    private String sos() throws Exception {
+        for (JsonNode open : sendOk("GET", "/api/v1/emergency-alerts?active=true", null, w.resident101Token()).get("content")) {
+            sendOk("POST", "/api/v1/emergency-alerts/" + id(open) + "/cancel", Map.of(), w.resident101Token());
+        }
+        return id(sendOk("POST", "/api/v1/emergency-alerts", Map.of("category", "MEDICAL", "flatId", w.flat101()),
+                w.resident101Token()));
+    }
+
+    private String gatePass() throws Exception {
+        java.time.Instant now = clock.instant();
+        return id(sendOk("POST", "/api/v1/gate-passes", Map.of("flatId", w.flat101(), "purpose", "REPAIR",
+                "items", List.of(Map.of("name", "Microwave", "quantity", 1)), "carrier", Map.of("name", "Raju Movers"),
+                "validFrom", now.toString(), "validUntil", now.plusSeconds(3600).toString()), w.resident101Token()));
+    }
+
+    private String poll() throws Exception {
+        return id(sendOk("POST", "/api/v1/polls", Map.of("question", "Should we repaint the lobby this year?",
+                "options", List.of("Yes", "No"), "closesAt", clock.instant().plusSeconds(86_400).toString()),
+                w.resident101Token()));
+    }
+
+    private String event() throws Exception {
+        java.time.Instant starts = clock.instant().plusSeconds(86_400);
+        return id(sendOk("POST", "/api/v1/events", Map.of("title", "Diwali get-together", "description", "Snacks and music",
+                "category", "FESTIVAL", "venue", "Clubhouse", "startsAt", starts.toString(),
+                "endsAt", starts.plusSeconds(10_800).toString()), w.resident101Token()));
     }
 
     private String notice() throws Exception {

@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Gate passes, kid exit passes and emergency alerts (resident and guard app). */
+/** Gate passes, kid exit passes and emergency alerts (resident and guard app; the office reads and handles SOS). */
 @RestController
 @RequestMapping("/api/v1")
 @Tag(name = "Safety", description = "Gate passes for items, kid exit passes and emergency alerts (SOS)")
@@ -29,6 +29,9 @@ public class SafetyController {
     private static final String RESIDENT = "hasRole('RESIDENT')";
     private static final String GUARD = "hasRole('GUARD')";
     private static final String RESIDENT_OR_GUARD = "hasAnyRole('RESIDENT','GUARD')";
+    /** Read access for residents (own flats), guards and the office (log permissions decide in the service). */
+    private static final String READERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')";
+    private static final String RESPONDERS = "hasAnyRole('GUARD','SOCIETY_STAFF','SUPER_ADMIN')";
 
     private final GatePassService gatePasses;
     private final KidPassService kidPasses;
@@ -43,8 +46,9 @@ public class SafetyController {
     // --------------------------------------------------------------- gate passes
 
     @GetMapping("/gate-passes")
-    @PreAuthorize(RESIDENT_OR_GUARD)
-    @Operation(summary = "CURRENT (ACTIVE, valid now first; default) or PAST. Residents: their flats. Guards: the society")
+    @PreAuthorize(READERS)
+    @Operation(summary = "CURRENT (ACTIVE, valid now first; default) or PAST. Residents: their flats. Guards and the office "
+            + "(GATE_PASS_LOG_VIEW): the society")
     public PageResponse<SafetyDtos.GatePassResponse> gatePasses(@RequestParam(required = false) SafetyDtos.PassScope scope,
                                                                 @RequestParam(required = false) Integer page,
                                                                 @RequestParam(required = false) Integer size) {
@@ -59,7 +63,7 @@ public class SafetyController {
     }
 
     @GetMapping("/gate-passes/{id}")
-    @PreAuthorize(RESIDENT_OR_GUARD)
+    @PreAuthorize(READERS)
     public SafetyDtos.GatePassResponse gatePass(@PathVariable UUID id) {
         return gatePasses.get(id);
     }
@@ -96,8 +100,9 @@ public class SafetyController {
     // ---------------------------------------------------------- kid exit passes
 
     @GetMapping("/kid-exit-passes")
-    @PreAuthorize(RESIDENT_OR_GUARD)
-    @Operation(summary = "CURRENT (ACTIVE + EXITED: overdue, out, valid now, later; default) or PAST")
+    @PreAuthorize(READERS)
+    @Operation(summary = "CURRENT (ACTIVE + EXITED: overdue, out, valid now, later; default) or PAST. Residents: their "
+            + "flats. Guards and the office (GATE_PASS_LOG_VIEW): the society")
     public PageResponse<SafetyDtos.KidPassResponse> kidPasses(@RequestParam(required = false) SafetyDtos.PassScope scope,
                                                               @RequestParam(required = false) Integer page,
                                                               @RequestParam(required = false) Integer size) {
@@ -105,7 +110,7 @@ public class SafetyController {
     }
 
     @GetMapping("/kid-exit-passes/{id}")
-    @PreAuthorize(RESIDENT_OR_GUARD)
+    @PreAuthorize(READERS)
     public SafetyDtos.KidPassResponse kidPass(@PathVariable UUID id) {
         return kidPasses.get(id);
     }
@@ -141,8 +146,9 @@ public class SafetyController {
     // --------------------------------------------------------- emergency alerts
 
     @GetMapping("/emergency-alerts")
-    @PreAuthorize(RESIDENT_OR_GUARD)
-    @Operation(summary = "Newest first. active=true: RAISED, ACKNOWLEDGED or RESPONDING. Residents: their flats. Guards: the society")
+    @PreAuthorize(READERS)
+    @Operation(summary = "Newest first. active=true: RAISED, ACKNOWLEDGED or RESPONDING. Residents: their flats. Guards and "
+            + "the office (EMERGENCY_ALERT_VIEW): the society")
     public PageResponse<SafetyDtos.EmergencyAlertResponse> alerts(@RequestParam(required = false) Boolean active,
                                                                   @RequestParam(required = false) Integer page,
                                                                   @RequestParam(required = false) Integer size) {
@@ -150,7 +156,7 @@ public class SafetyController {
     }
 
     @GetMapping("/emergency-alerts/{id}")
-    @PreAuthorize(RESIDENT_OR_GUARD)
+    @PreAuthorize(READERS)
     public SafetyDtos.EmergencyAlertResponse alert(@PathVariable UUID id) {
         return alerts.get(id);
     }
@@ -164,8 +170,9 @@ public class SafetyController {
     }
 
     @PostMapping("/emergency-alerts/{id}/acknowledge")
-    @PreAuthorize(GUARD)
-    @Operation(summary = "Guard: take the alert (only from RAISED; 409 if another guard took it)")
+    @PreAuthorize(RESPONDERS)
+    @Operation(summary = "Guard, or the office (EMERGENCY_ALERT_MANAGE): take the alert (only from RAISED; 409 if someone "
+            + "took it)")
     public SafetyDtos.EmergencyAlertResponse acknowledgeAlert(@PathVariable UUID id) {
         return alerts.acknowledge(id);
     }
@@ -178,7 +185,8 @@ public class SafetyController {
     }
 
     @PostMapping("/emergency-alerts/{id}/resolve")
-    @PreAuthorize(GUARD)
+    @PreAuthorize(RESPONDERS)
+    @Operation(summary = "Guard (note optional), or the office (EMERGENCY_ALERT_MANAGE, note required): close the alert")
     public SafetyDtos.EmergencyAlertResponse resolveAlert(@PathVariable UUID id,
                                                           @Valid @RequestBody(required = false) SafetyDtos.NoteRequest request) {
         return alerts.resolve(id, request);

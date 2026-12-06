@@ -307,4 +307,74 @@ class SafetyIT extends IntegrationTest {
         send("POST", "/api/v1/emergency-alerts/" + id + "/acknowledge", null, world.resident101Token())
                 .andExpect(status().isForbidden());
     }
+
+    // ---------------------------------------------------------------- the office
+
+    @Test
+    void officeAcknowledgesAndResolvesAnSos() throws Exception {
+        String id = raise(world.resident101Token(), "sos-" + java.util.UUID.randomUUID()).get("id").asString();
+        // The office is told at once, like the guards.
+        assertThat(notificationTypes(world.adminToken())).contains("EMERGENCY_ALERT");
+        // The society admin sees every alert of the society.
+        assertThat(sendOk("GET", "/api/v1/emergency-alerts?active=true", null, world.adminToken()).get("content")).hasSize(1);
+        assertThat(sendOk("GET", "/api/v1/emergency-alerts/" + id, null, world.adminToken()).get("status").asString())
+                .isEqualTo("RAISED");
+
+        JsonNode acknowledged = sendOk("POST", "/api/v1/emergency-alerts/" + id + "/acknowledge", null, world.adminToken());
+        assertThat(acknowledged.get("status").asString()).isEqualTo("ACKNOWLEDGED");
+        assertThat(acknowledged.get("acknowledgedBy").isNull()).isFalse();
+        assertThat(acknowledged.get("history").toString()).contains("Acknowledged by the society office");
+        // Someone already has it: a guard cannot take it again, but can still go.
+        send("POST", "/api/v1/emergency-alerts/" + id + "/acknowledge", null, world.guardToken())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ALERT_ALREADY_TAKEN"));
+        send("POST", "/api/v1/emergency-alerts/" + id + "/acknowledge", null, world.adminToken())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ALERT_ALREADY_TAKEN"));
+
+        // The office was not on site: it has to say how the alert was resolved.
+        send("POST", "/api/v1/emergency-alerts/" + id + "/resolve", Map.of("note", "  "), world.adminToken())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("note"));
+        JsonNode resolved = sendOk("POST", "/api/v1/emergency-alerts/" + id + "/resolve",
+                Map.of("note", "Doctor from B-402 attended"), world.adminToken());
+        assertThat(resolved.get("status").asString()).isEqualTo("RESOLVED");
+        assertThat(resolved.get("closingNote").asString()).isEqualTo("Doctor from B-402 attended");
+        assertThat(notificationTypes(world.resident101Token())).contains("EMERGENCY_ALERT_UPDATE");
+        // Guards are told to stand down.
+        assertThat(notificationTypes(world.guardToken())).contains("EMERGENCY_ALERT_UPDATE");
+        send("POST", "/api/v1/emergency-alerts/" + id + "/resolve", Map.of("note", "Again"), world.adminToken())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ALERT_CLOSED"));
+
+        JsonNode audit = sendOk("GET", "/api/v1/audit-logs", null, world.adminToken());
+        assertThat(audit.toString()).contains("EMERGENCY_ALERT_ACKNOWLEDGED", "EMERGENCY_ALERT_RESOLVED");
+        // Residents still cannot act on alerts, and other flats cannot read them.
+        send("POST", "/api/v1/emergency-alerts/" + id + "/resolve", Map.of("note", "x"), world.resident101Token())
+                .andExpect(status().isForbidden());
+        send("GET", "/api/v1/emergency-alerts/" + id, null, world.resident102Token()).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void officeReadsTheGatePassAndKidPassLog() throws Exception {
+        Instant now = clock.instant();
+        String passId = sendOk("POST", "/api/v1/gate-passes", gatePass(now, now.plus(Duration.ofHours(4))),
+                world.resident101Token()).get("id").asString();
+        String childId = addChild();
+        sendOk("POST", "/api/v1/kid-exit-passes", Map.of("flatId", world.flat101(), "childMemberId", childId,
+                "validFrom", now.toString(), "validUntil", now.plus(Duration.ofHours(2)).toString()), world.resident101Token());
+
+        assertThat(sendOk("GET", "/api/v1/gate-passes?scope=CURRENT", null, world.adminToken()).get("content")).hasSize(1);
+        JsonNode pass = sendOk("GET", "/api/v1/gate-passes/" + passId, null, world.adminToken());
+        assertThat(pass.get("code").asString()).matches("\\d{6}");
+        assertThat(pass.get("history")).isNotEmpty();
+        assertThat(sendOk("GET", "/api/v1/kid-exit-passes", null, world.adminToken()).get("content")).hasSize(1);
+        // Read-only: the office cannot use the guard actions or create passes.
+        send("POST", "/api/v1/gate-passes/" + passId + "/allow-exit", null, world.adminToken())
+                .andExpect(status().isForbidden());
+        send("POST", "/api/v1/gate-passes", gatePass(now, now.plus(Duration.ofHours(4))), world.adminToken())
+                .andExpect(status().isForbidden());
+        // Another flat's resident still sees only their own.
+        assertThat(sendOk("GET", "/api/v1/gate-passes", null, world.resident102Token()).get("content")).isEmpty();
+    }
 }

@@ -36,7 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Gate passes for items leaving a flat. Residents create and cancel them; guards on duty with VISITOR_ENTRY find a pass
- * by its code and let the items out once or stop them. Contract: Flutter {@code docs/API_INTEGRATION.md} "Gate passes".
+ * by its code and let the items out once or stop them. The office reads the log with GATE_PASS_LOG_VIEW. Contract: Flutter {@code docs/API_INTEGRATION.md} "Gate passes".
  */
 @Service
 public class GatePassService {
@@ -68,7 +68,8 @@ public class GatePassService {
     @Transactional(readOnly = true)
     public PageResponse<SafetyDtos.GatePassResponse> list(SafetyDtos.PassScope scope, Integer page, Integer size) {
         UUID societyId = access.currentSocietyId();
-        Collection<UUID> flatIds = support.visibleFlats(societyId, Permission.GATE_LOG_VIEW, Permission.GATE_PASS_CREATE);
+        Collection<UUID> flatIds = support.visibleFlats(societyId, Permission.GATE_PASS_CREATE,
+                Permission.GATE_LOG_VIEW, Permission.GATE_PASS_LOG_VIEW);
         boolean restrict = flatIds != null;
         Page<GatePass> result = scope == SafetyDtos.PassScope.PAST
                 ? passes.findPast(societyId, restrict, Ids.orNil(flatIds), Pages.of(page, size))
@@ -242,7 +243,7 @@ public class GatePassService {
 
     private void requireVisible(GatePass pass) {
         access.ensureInScope(pass.getSocietyId(), ErrorCode.GATE_PASS_NOT_FOUND);
-        if (access.hasPermission(pass.getSocietyId(), Permission.GATE_LOG_VIEW)) {
+        if (access.hasAnyPermission(pass.getSocietyId(), Permission.GATE_LOG_VIEW, Permission.GATE_PASS_LOG_VIEW)) {
             return;
         }
         if (!access.isResidentOf(pass.getFlat().getId())) {

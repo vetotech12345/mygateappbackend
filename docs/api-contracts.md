@@ -125,6 +125,11 @@ operations:
 | | `NOTICE_PUBLISH` | `POST /notices/{id}/publish`, and `POST /notices` with `publish=true` |
 | Reports | `REPORT_VIEW` | Dashboards and reports |
 | | `REPORT_EXPORT` | Dashboard only: shows the CSV download buttons (see below) |
+| Emergency alerts (V16) | `EMERGENCY_ALERT_VIEW` | `GET /emergency-alerts`, `GET /emergency-alerts/{id}` for the whole society; notified (`EMERGENCY_ALERT`) when an SOS is raised |
+| | `EMERGENCY_ALERT_MANAGE` | `POST /emergency-alerts/{id}/acknowledge` (from `RAISED` only), `POST /emergency-alerts/{id}/resolve` with a required `note`. Guards keep doing this with the guard-app permission `EMERGENCY_RESPOND` (note optional) |
+| Gate & kid exit passes (V16) | `GATE_PASS_LOG_VIEW` | `GET /gate-passes`, `/gate-passes/{id}`, `/kid-exit-passes`, `/kid-exit-passes/{id}` for the whole society, read-only |
+| Polls & events (V16) | `COMMUNITY_VIEW` | `GET /polls`, `/polls/{id}`, `/events`, `/events/{id}` (the office does not vote or RSVP) |
+| | `COMMUNITY_MODERATE` | `POST /polls/{id}/close` of any poll, `POST /events/{id}/cancel` of any event with a required `{ "reason" }`; tells the creator / organizer and everyone who RSVP'd. Polls carry `closedEarlyBy`, events `rsvpCount`, `cancelledAt`, `cancelledBy`, `cancellationReason` |
 
 * New complaints notify staff holding `COMPLAINT_EDIT` or `COMPLAINT_ASSIGN`. Staff holding any of `NOTICE_CREATE`,
   `NOTICE_EDIT`, `NOTICE_PUBLISH`, `NOTICE_DELETE` get every notice of the society, drafts included
