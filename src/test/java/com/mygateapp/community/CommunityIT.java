@@ -92,9 +92,11 @@ class CommunityIT extends IntegrationTest {
                 "closesAt", clock.instant().plus(Duration.ofMinutes(10)).toString()), world.resident101Token())
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors[0].field").value("closesAt"));
-        // Residents only.
+        // Residents and the office (COMMUNITY_VIEW, V16); guards are neither. Staff without COMMUNITY_VIEW are refused
+        // in PermissionMatrixIT.
         send("GET", "/api/v1/polls", null, world.guardToken()).andExpect(status().isForbidden());
-        send("GET", "/api/v1/events", null, world.adminToken()).andExpect(status().isForbidden());
+        send("GET", "/api/v1/events", null, world.guardToken()).andExpect(status().isForbidden());
+        send("GET", "/api/v1/events", null, world.adminToken()).andExpect(status().isOk());
     }
 
     @Test
