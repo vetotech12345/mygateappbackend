@@ -24,6 +24,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -331,7 +333,11 @@ class VisitorWorkflowIT extends IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentType("image/png"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"));
-        mvc.perform(get(url.getPath() + "?" + url.getQuery().replaceAll("signature=[0-9a-f]", "signature=0")))
+        // Change the signature's first hex digit to a different one (replacing it with a fixed digit is a no-op 1 in 16 times).
+        Matcher sig = Pattern.compile("signature=([0-9a-f])").matcher(url.getQuery());
+        assertThat(sig.find()).isTrue();
+        String tampered = url.getQuery().replaceFirst("signature=[0-9a-f]", "signature=" + (sig.group(1).equals("0") ? "1" : "0"));
+        mvc.perform(get(url.getPath() + "?" + tampered))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FILE_LINK_INVALID"));
 
