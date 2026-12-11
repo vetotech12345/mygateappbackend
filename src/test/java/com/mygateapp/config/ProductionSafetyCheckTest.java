@@ -15,7 +15,7 @@ class ProductionSafetyCheckTest {
         return new AppProperties(
                 new AppProperties.Jwt(secret, "mygateapp", Duration.ofMinutes(15), Duration.ofDays(30)),
                 new AppProperties.Otp(6, Duration.ofMinutes(5), 5, Duration.ofSeconds(30), 5, 30, fixedOtp, null, null, false, null),
-                new AppProperties.Sms(sms, "acc", "key", "sender", "https://api.twilio.com"),
+                new AppProperties.Sms(sms, "acc", "key", "sender", "https://api.twilio.com", null, null),
                 new AppProperties.Push("firebase", "/secrets/firebase.json", 5),
                 new AppProperties.Cors(origins),
                 new AppProperties.RateLimit(true, 240),

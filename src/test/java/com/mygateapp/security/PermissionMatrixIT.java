@@ -132,6 +132,13 @@ class PermissionMatrixIT extends IntegrationTest {
                         (t, id) -> send("PUT", "/api/v1/domestic-staff/" + id, helper(), t)),
                 change("STAFF_EDIT", "switch domestic help off", this::domesticHelp, (t, id) -> send("PATCH",
                         "/api/v1/domestic-staff/" + id + "/status", Map.of("status", "INACTIVE"), t)),
+                change("STAFF_APPROVE", "approve domestic help a resident registered", this::staffRegistration,
+                        (t, id) -> send("POST", "/api/v1/domestic-staff/" + id + "/approve", null, t)),
+                change("STAFF_APPROVE", "reject domestic help a resident registered", this::staffRegistration,
+                        (t, id) -> send("POST", "/api/v1/domestic-staff/" + id + "/reject", Map.of("reason", "Not known"), t)),
+                // The existing staff page approves by switching the registration on: STAFF_EDIT is not enough.
+                change("STAFF_APPROVE", "switch on domestic help a resident registered", this::staffRegistration,
+                        (t, id) -> send("PATCH", "/api/v1/domestic-staff/" + id + "/status", Map.of("status", "ACTIVE"), t)),
 
                 read("VEHICLE_VIEW", "list vehicles", NONE, (t, id) -> send("GET", "/api/v1/vehicles", null, t)),
                 change("VEHICLE_CREATE", "register a society vehicle", NONE,
@@ -280,6 +287,16 @@ class PermissionMatrixIT extends IntegrationTest {
 
     private String domesticHelp() throws Exception {
         return id(sendOk("POST", "/api/v1/domestic-staff", helper(), w.adminToken()));
+    }
+
+    /** Someone new to the society a resident registered: waits for the office (alternating flats, each has a limit). */
+    private String staffRegistration() throws Exception {
+        boolean first = sequence.incrementAndGet() % 2 == 0;
+        JsonNode result = sendOk("POST", "/api/v1/domestic-staff/registrations", Map.of(
+                "flatId", first ? w.flat101() : w.flat102(), "name", "Meena Kumari", "mobile", randomMobile(),
+                "category", "BABYSITTER"), first ? w.resident101Token() : w.resident102Token());
+        assertThat(result.get("outcome").asString()).isEqualTo("SUBMITTED");
+        return id(result.get("staff"));
     }
 
     private static Map<String, Object> societyVehicle() {

@@ -84,7 +84,7 @@ public final class ParkingDtos {
             int maxTemporaryPermitDays, boolean residentEntryRequiresPermit, boolean paymentRequiredBeforeExit,
             boolean emergencyOverrideAllowed, NumberFormat vehicleNumberFormat, List<VehicleType> allowedVehicleTypes,
             List<PaymentMethod> acceptedPaymentMethods, String currency, List<String> rules,
-            @Schema(description = "Always false until an online payment provider is configured") boolean onlinePaymentEnabled,
+            @Schema(description = "True when online payment (Razorpay) is configured on the server") boolean onlinePaymentEnabled,
             @Schema(description = "Derived from the slot inventory (read-only)") Capacity capacity, Instant updatedAt) {
     }
 

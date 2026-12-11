@@ -114,14 +114,16 @@ public class VisitorController {
 
     @PostMapping("/visitors/{id}/cancel")
     @PreAuthorize("hasAnyRole('RESIDENT','GUARD')")
-    @Operation(summary = "Guard: cancel a pending walk-in. Resident: cancel an upcoming invite.")
+    @Operation(summary = "Guard: cancel a pending walk-in. Resident: cancel an upcoming invite or revoke a pass, also "
+            + "a multiple-entry pass in use (whoever is inside can still leave).")
     public VisitorDtos.VisitorResponse cancel(@PathVariable UUID id) {
         return visitorService.cancel(id);
     }
 
     @PostMapping("/visitors/{id}/entry")
     @PreAuthorize("hasRole('GUARD')")
-    @Operation(summary = "Record entry. Only approved visitors, or invites inside their window. Duplicate -> 409.")
+    @Operation(summary = "Record entry. Only approved visitors, or invites inside their window. Duplicate -> 409.",
+            description = "For a multiple-entry pass the entry is a new visit (passId = the pass), which is returned.")
     public VisitorDtos.VisitorResponse entry(@PathVariable UUID id) {
         return visitorService.recordEntry(id);
     }
@@ -135,9 +137,13 @@ public class VisitorController {
 
     @PostMapping("/visitors/verify-pass")
     @PreAuthorize("hasRole('GUARD')")
-    @Operation(summary = "Find a valid invitation by its 6-digit pass code")
+    @Operation(summary = "Check a pass by its 6-digit code or scanned QR code; the pass if it lets the visitor in now",
+            description = "Errors say why not: INVITE_NOT_FOUND (unknown, tampered or another society's code), "
+                    + "INVITE_EXPIRED, INVITE_CANCELLED (revoked), INVITE_NOT_VALID_NOW, INVITE_ALREADY_USED, "
+                    + "INVITE_ENTRIES_USED, VISITOR_ALREADY_INSIDE (someone with this pass is inside). "
+                    + "Entry still has to be recorded with POST /visitors/{id}/entry, which checks everything again.")
     public VisitorDtos.VisitorResponse verifyPass(@Valid @RequestBody VisitorDtos.VerifyPassRequest request) {
-        return visitorService.verifyPass(request.passCode());
+        return visitorService.verifyPass(request);
     }
 
     @GetMapping("/guards/pending-visitors")

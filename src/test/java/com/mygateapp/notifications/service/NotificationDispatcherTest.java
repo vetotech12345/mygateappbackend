@@ -45,7 +45,7 @@ class NotificationDispatcherTest {
         AppProperties properties = new AppProperties(
                 new AppProperties.Jwt("x".repeat(40), "t", Duration.ofMinutes(15), Duration.ofDays(30)),
                 new AppProperties.Otp(6, Duration.ofMinutes(5), 5, Duration.ZERO, 5, 5, null, null, null, false, null),
-                new AppProperties.Sms("mock", null, null, null, null),
+                new AppProperties.Sms("mock", null, null, null, null, null, null),
                 new AppProperties.Push("log", null, 3),
                 new AppProperties.Cors(List.of()),
                 new AppProperties.RateLimit(false, 1),

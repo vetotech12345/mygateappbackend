@@ -91,6 +91,10 @@ class RbacCatalogIT extends IntegrationTest {
     private static final Set<String> OFFICE_SAFETY_AND_COMMUNITY = Set.of("EMERGENCY_ALERT_VIEW", "EMERGENCY_ALERT_MANAGE",
             "GATE_PASS_LOG_VIEW", "COMMUNITY_VIEW", "COMMUNITY_MODERATE");
 
+    /** V18: the office approves domestic help residents register; residents register their own. */
+    private static final Set<String> STAFF_REGISTRATION_OFFICE = Set.of("STAFF_APPROVE");
+    private static final Set<String> STAFF_REGISTRATION_RESIDENT = Set.of("STAFF_REGISTER_OWN");
+
     private static final List<String> NEW_TEMPLATES = List.of(
             "COMMUNITY_ADMIN", "SOCIETY_MANAGER", "PRESIDENT", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR",
             "SECURITY_ADMIN", "SECURITY_MANAGER", "HELPDESK_MANAGER", "FACILITY_MANAGER", "UTILITY_MANAGER",
@@ -106,14 +110,14 @@ class RbacCatalogIT extends IntegrationTest {
     void originalRolesKeepTheirPermissionsAndAdminsGainRoleManagement() {
         // Everything admins could do before, in V15's codes, plus role management.
         assertThat(granted("SUPER_ADMIN")).isEqualTo(union(PLATFORM_BEFORE_V13, afterV15(SOCIETY_ADMIN_BEFORE_V13),
-                ROLE_ADMINISTRATION, Set.of("PLATFORM_ROLE_MANAGE"), OFFICE_SAFETY_AND_COMMUNITY));
+                ROLE_ADMINISTRATION, Set.of("PLATFORM_ROLE_MANAGE"), OFFICE_SAFETY_AND_COMMUNITY, STAFF_REGISTRATION_OFFICE));
         assertThat(granted("SOCIETY_ADMIN")).isEqualTo(union(afterV15(SOCIETY_ADMIN_BEFORE_V13), ROLE_ADMINISTRATION,
-                OFFICE_SAFETY_AND_COMMUNITY));
-        assertThat(granted("RESIDENT")).isEqualTo(RESIDENT_BEFORE_V13);
+                OFFICE_SAFETY_AND_COMMUNITY, STAFF_REGISTRATION_OFFICE));
+        assertThat(granted("RESIDENT")).isEqualTo(union(RESIDENT_BEFORE_V13, STAFF_REGISTRATION_RESIDENT));
         assertThat(granted("GUARD")).isEqualTo(GUARD_BEFORE_V13);
 
         registry.reload();
-        assertThat(names(registry.permissionsOf(Role.RESIDENT))).isEqualTo(RESIDENT_BEFORE_V13);
+        assertThat(names(registry.permissionsOf(Role.RESIDENT))).isEqualTo(union(RESIDENT_BEFORE_V13, STAFF_REGISTRATION_RESIDENT));
         assertThat(names(registry.permissionsOf(Role.GUARD))).isEqualTo(GUARD_BEFORE_V13);
         assertThat(registry.has(Role.SOCIETY_ADMIN, Permission.ROLE_ASSIGN)).isTrue();
     }
@@ -165,6 +169,18 @@ class RbacCatalogIT extends IntegrationTest {
     }
 
     /** Read-only users cannot modify records: the read-only templates hold nothing but View (and, for audits, Export). */
+    @Test
+    void whoeverRegistersDomesticHelpApprovesWhatResidentsRegister() {
+        // V18: approving a resident's registration is the same power as registering the person directly.
+        assertThat(holders("STAFF_APPROVE")).containsExactlyInAnyOrderElementsOf(holders("STAFF_CREATE"));
+        assertThat(holders("STAFF_APPROVE")).contains("SUPER_ADMIN", "SOCIETY_ADMIN");
+        assertThat(jdbc.queryForMap("SELECT module_code, action, scope FROM permissions WHERE code = 'STAFF_APPROVE'"))
+                .containsEntry("module_code", "DOMESTIC_HELP").containsEntry("action", "APPROVE").containsEntry("scope", "SOCIETY");
+        assertThat(jdbc.queryForMap("SELECT module_code, action, scope FROM permissions WHERE code = 'STAFF_REGISTER_OWN'"))
+                .containsEntry("module_code", "RESIDENT_APP").containsEntry("action", "USE").containsEntry("scope", "RESIDENT_APP");
+        assertThat(holders("STAFF_REGISTER_OWN")).containsExactly("RESIDENT");
+    }
+
     @Test
     void readOnlyTemplatesChangeNothing() {
         assertThat(actionsOf("READ_ONLY_ADMIN")).containsExactly("VIEW");

@@ -3,7 +3,9 @@
 # as the SSH user, from /opt/safegate-be, with settings on stdin (KEY=value lines, from GitHub secrets/variables):
 #
 #   API_DOMAIN ADMIN_DOMAIN SITE_DOMAIN ACME_EMAIL SMS_PROVIDER SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID
+#   SMS_TEMPLATE_ID SMS_ROUTE
 #   FIREBASE_JSON_B64 OTP_TEST_NUMBERS OTP_TEST_CODE OTP_BYPASS_ENABLED OTP_BYPASS_CODE
+#   PAYMENT_PROVIDER RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET PAYMENTS_LIVE_CONFIRMED
 #
 # First run: writes /opt/safegate-be/.env with generated Postgres/Redis passwords, app.env with a generated JWT
 # secret, /opt/safegate-admin/.env, and the nightly backup cron. Generated secrets never leave the server and are
@@ -26,14 +28,14 @@ die() { printf '::error::%s\n' "$*" >&2; exit 1; }
 # ---- settings from the pipeline (stdin) ----
 declare -A IN=()
 while IFS= read -r line || [ -n "$line" ]; do
-  [[ "$line" =~ ^(API_DOMAIN|ADMIN_DOMAIN|SITE_DOMAIN|ACME_EMAIL|SMS_PROVIDER|SMS_ACCOUNT_ID|SMS_API_KEY|SMS_SENDER_ID|FIREBASE_JSON_B64|OTP_TEST_NUMBERS|OTP_TEST_CODE|OTP_BYPASS_ENABLED|OTP_BYPASS_CODE)=(.*)$ ]] \
+  [[ "$line" =~ ^(API_DOMAIN|ADMIN_DOMAIN|SITE_DOMAIN|ACME_EMAIL|SMS_PROVIDER|SMS_ACCOUNT_ID|SMS_API_KEY|SMS_SENDER_ID|SMS_TEMPLATE_ID|SMS_ROUTE|FIREBASE_JSON_B64|OTP_TEST_NUMBERS|OTP_TEST_CODE|OTP_BYPASS_ENABLED|OTP_BYPASS_CODE|PAYMENT_PROVIDER|RAZORPAY_KEY_ID|RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET|PAYMENTS_LIVE_CONFIRMED)=(.*)$ ]] \
     && IN[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
 done
 for k in API_DOMAIN ADMIN_DOMAIN SITE_DOMAIN; do
   [[ "${IN[$k]:-}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
     || die "$k '${IN[$k]:-}' is not a valid lower-case host name"
 done
-for k in SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID SMS_PROVIDER ACME_EMAIL; do
+for k in SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID SMS_TEMPLATE_ID SMS_ROUTE SMS_PROVIDER ACME_EMAIL; do
   [[ "${IN[$k]:-}" =~ ^[A-Za-z0-9@.+_:-]*$ ]] || die "$k contains characters that are not allowed"
 done
 [[ "${IN[OTP_TEST_NUMBERS]:-}" =~ ^[0-9+,\ -]*$ ]] || die "SAFEGATE_OTP_TEST_NUMBERS may only contain digits, +, commas, spaces and dashes"
@@ -43,6 +45,22 @@ IN[OTP_BYPASS_ENABLED]=$(tr '[:upper:]' '[:lower:]' <<<"${IN[OTP_BYPASS_ENABLED]
 [[ "${IN[OTP_BYPASS_CODE]:-}" =~ ^[0-9]*$ ]] || die "SAFEGATE_OTP_BYPASS_CODE must be digits only"
 if [ "${IN[OTP_BYPASS_ENABLED]}" = true ] && ! [[ "${IN[OTP_BYPASS_CODE]:-}" =~ ^[0-9]{6}$ ]]; then
   die "SAFEGATE_OTP_BYPASS_ENABLED=true needs the secret SAFEGATE_OTP_BYPASS_CODE (6 digits)"
+fi
+IN[PAYMENT_PROVIDER]=$(tr '[:upper:]' '[:lower:]' <<<"${IN[PAYMENT_PROVIDER]:-none}")
+[[ "${IN[PAYMENT_PROVIDER]}" =~ ^(none|razorpay|)$ ]] || die "SAFEGATE_PAYMENT_PROVIDER must be none or razorpay"
+IN[PAYMENTS_LIVE_CONFIRMED]=$(tr '[:upper:]' '[:lower:]' <<<"${IN[PAYMENTS_LIVE_CONFIRMED]:-false}")
+[[ "${IN[PAYMENTS_LIVE_CONFIRMED]}" =~ ^(true|false|)$ ]] || die "SAFEGATE_PAYMENTS_LIVE_CONFIRMED must be true or false"
+[[ "${IN[RAZORPAY_KEY_ID]:-}" =~ ^(rzp_(test|live)_[A-Za-z0-9]+)?$ ]] || die "SAFEGATE_RAZORPAY_KEY_ID must look like rzp_test_... or rzp_live_..."
+for k in RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET; do
+  [[ "${IN[$k]:-}" =~ ^[A-Za-z0-9@.+_:-]*$ ]] || die "SAFEGATE_$k contains characters that are not allowed (use letters, digits and @ . + _ : -)"
+done
+if [ "${IN[PAYMENT_PROVIDER]}" = razorpay ]; then
+  for k in RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET; do
+    [ -n "${IN[$k]:-}" ] || die "SAFEGATE_PAYMENT_PROVIDER=razorpay needs the secret SAFEGATE_$k"
+  done
+  if [[ "${IN[RAZORPAY_KEY_ID]}" == rzp_live_* ]] && [ "${IN[PAYMENTS_LIVE_CONFIRMED]}" != true ]; then
+    die "Live Razorpay keys need the variable SAFEGATE_PAYMENTS_LIVE_CONFIRMED=true (confirm merchant onboarding and settlement to societies first)"
+  fi
 fi
 SITE=${IN[SITE_DOMAIN]}
 # Bare domain (one dot, e.g. safegate.in) -> also serve www.<site>; a subdomain site -> no www.
@@ -107,9 +125,13 @@ RATE_LIMIT_PER_MINUTE=240
 SWAGGER_ENABLED=false
 EOF
 fi
-for k in SMS_PROVIDER SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID; do
+for k in SMS_PROVIDER SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID SMS_TEMPLATE_ID SMS_ROUTE; do
   [ -n "${IN[$k]:-}" ] && set_kv app.env "$k" "${IN[$k]}"
 done
+# MSG91 and Fast2SMS do not use an account id: clear the first-run placeholder so the deploy accepts the file.
+case "${IN[SMS_PROVIDER]:-}" in
+  msg91|fast2sms) if grep -q '^SMS_ACCOUNT_ID=CHANGE_ME$' app.env; then set_kv app.env SMS_ACCOUNT_ID ""; fi ;;
+esac
 if [ -n "${IN[FIREBASE_JSON_B64]:-}" ]; then
   base64 -d <<<"${IN[FIREBASE_JSON_B64]}" > secrets/firebase-service-account.json.new \
     || die "SAFEGATE_FIREBASE_JSON_B64 is not valid base64"
@@ -127,8 +149,17 @@ set_kv app.env OTP_TEST_CODE "${IN[OTP_TEST_CODE]:-}"
 set_kv app.env OTP_BYPASS_ENABLED "${IN[OTP_BYPASS_ENABLED]:-false}"
 set_kv app.env OTP_BYPASS_CODE "${IN[OTP_BYPASS_CODE]:-}"
 [ "${IN[OTP_BYPASS_ENABLED]:-false}" = true ] && warn "OTP BYPASS IS ON (SAFEGATE_OTP_BYPASS_ENABLED=true): no SMS is sent and anyone who knows SAFEGATE_OTP_BYPASS_CODE can sign in as ANY user. Set the variable to false to restore normal OTP."
+# Online payments: always synced, so setting the variable back to none (or deleting it) switches them off.
+set_kv app.env PAYMENT_PROVIDER "${IN[PAYMENT_PROVIDER]:-none}"
+set_kv app.env RAZORPAY_KEY_ID "${IN[RAZORPAY_KEY_ID]:-}"
+set_kv app.env RAZORPAY_KEY_SECRET "${IN[RAZORPAY_KEY_SECRET]:-}"
+set_kv app.env RAZORPAY_WEBHOOK_SECRET "${IN[RAZORPAY_WEBHOOK_SECRET]:-}"
+set_kv app.env PAYMENTS_LIVE_CONFIRMED "${IN[PAYMENTS_LIVE_CONFIRMED]:-false}"
+if [ "${IN[PAYMENT_PROVIDER]}" = razorpay ] && [[ "${IN[RAZORPAY_KEY_ID]}" == rzp_test_* ]]; then
+  warn "Online payments use Razorpay TEST keys: no real money moves."
+fi
 chmod 600 app.env
-grep -q "CHANGE_ME" app.env && warn "SMS keys are not set: add SAFEGATE_SMS_ACCOUNT_ID, SAFEGATE_SMS_API_KEY and SAFEGATE_SMS_SENDER_ID to the repository secrets (the deploy refuses CHANGE_ME)"
+grep -q "CHANGE_ME" app.env && warn "SMS keys are not set: add SAFEGATE_SMS_API_KEY and SAFEGATE_SMS_SENDER_ID (plus SAFEGATE_SMS_ACCOUNT_ID for twilio, the variable SAFEGATE_SMS_TEMPLATE_ID for msg91/fast2sms) to the repository (the deploy refuses CHANGE_ME)"
 
 # ---- dashboard compose .env ----
 if [ ! -f "$ADMIN_DIR/.env" ]; then

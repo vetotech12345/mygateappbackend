@@ -26,4 +26,6 @@ public interface OutboxRepository extends JpaRepository<NotificationOutbox, UUID
     Optional<NotificationOutbox> lockPending(@Param("id") UUID id);
 
     Optional<NotificationOutbox> findByNotificationId(UUID notificationId);
+
+    List<NotificationOutbox> findByNotificationIdIn(java.util.Collection<UUID> notificationIds);
 }

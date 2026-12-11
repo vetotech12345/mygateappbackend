@@ -27,7 +27,9 @@ public class AuditController {
 
     @GetMapping
     @PreAuthorize("hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')")
-    @Operation(summary = "Search the audit log. Society admins see their society; super admins may omit societyId to see all.")
+    @Operation(summary = "Search the audit log. Society admins see their society; super admins may omit societyId to see all.",
+            description = "Authentication events (OTP requests, logins, refreshes, logouts, lockouts) have entityType=AUTH and "
+                    + "are left out unless entityType=AUTH or an action is given.")
     public PageResponse<AuditLogResponse> search(
             @RequestParam(required = false) UUID societyId,
             @RequestParam(required = false) String action,

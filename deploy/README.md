@@ -133,6 +133,7 @@ IP maanta hai (OTP aur rate limits) — TravelCRM wala `$proxy_add_x_forwarded_f
 | `setup-nginx.sh`, `nginx/*.conf` | `/opt/safegate-be/` | vhosts + certbot, idempotent |
 | `deploy-hostinger.sh` | `/opt/safegate-be/` | rollout + auto-rollback |
 | `backup.sh` | `/opt/safegate-be/` | `pg_dump` + uploads, 14 din |
+| `restore.sh` | `/opt/safegate-be/` | backup se DB (+ uploads) wapas: pehle files check + safety backup, phir ek transaction (fail ho to DB jaisa tha waisa) |
 | `create-super-admin.sh` | `/opt/safegate-be/` | pehla admin |
 | `hostinger.compose.env.example`, `app.env.example` | – | `.env` aur `app.env` ki har line ka matlab |
 
@@ -149,7 +150,9 @@ curl -fsS http://127.0.0.1:8090/actuator/health/readiness
 SAFEGATE_IMAGE=docker.io/<user>/safegate-backend:<purana-sha> ./deploy-hostinger.sh
 cd /opt/safegate-admin && SAFEGATE_ADMIN_IMAGE=docker.io/<user>/safegate-admin:<purana-sha> ./deploy-hostinger.sh
 
-./backup.sh            # backups/ me db-*.dump + uploads-*.tar.gz; restore steps backup.sh ke end me
+./backup.sh            # backups/ me db-*.dump + uploads-*.tar.gz
+./restore.sh backups/db-<stamp>.dump [backups/uploads-<stamp>.tar.gz]   # RESTORE type karna padta hai
+# Demo societies hatana (dry run pehle, kuchh delete nahi hota): scripts/cleanup/README.md
 ```
 
 > Rollback me DB migrations **wapas nahi hoti**. Backups ko VPS se bahar bhi copy karo (rclone/rsync).

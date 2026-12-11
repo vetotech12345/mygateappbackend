@@ -71,10 +71,26 @@ APP_ENV_FILE=$(env_value "$COMPOSE_ENV_FILE" APP_ENV_FILE)
 APP_ENV_FILE=${APP_ENV_FILE:-./app.env}
 validate_env_file "$APP_ENV_FILE"
 reject_placeholder "$APP_ENV_FILE" JWT_SECRET 32
-if [ "$(env_value "$APP_ENV_FILE" SMS_PROVIDER)" != "mock" ]; then
-  reject_placeholder "$APP_ENV_FILE" SMS_ACCOUNT_ID
-  reject_placeholder "$APP_ENV_FILE" SMS_API_KEY
-  reject_placeholder "$APP_ENV_FILE" SMS_SENDER_ID
+case "$(env_value "$APP_ENV_FILE" SMS_PROVIDER)" in
+  mock) ;;
+  msg91)
+    reject_placeholder "$APP_ENV_FILE" SMS_API_KEY
+    reject_placeholder "$APP_ENV_FILE" SMS_TEMPLATE_ID ;;
+  fast2sms)
+    reject_placeholder "$APP_ENV_FILE" SMS_API_KEY
+    if [ "$(env_value "$APP_ENV_FILE" SMS_ROUTE)" != "otp" ]; then
+      reject_placeholder "$APP_ENV_FILE" SMS_SENDER_ID
+      reject_placeholder "$APP_ENV_FILE" SMS_TEMPLATE_ID
+    fi ;;
+  *)
+    reject_placeholder "$APP_ENV_FILE" SMS_ACCOUNT_ID
+    reject_placeholder "$APP_ENV_FILE" SMS_API_KEY
+    reject_placeholder "$APP_ENV_FILE" SMS_SENDER_ID ;;
+esac
+if [ "$(env_value "$APP_ENV_FILE" PAYMENT_PROVIDER)" = razorpay ]; then
+  reject_placeholder "$APP_ENV_FILE" RAZORPAY_KEY_ID
+  reject_placeholder "$APP_ENV_FILE" RAZORPAY_KEY_SECRET
+  reject_placeholder "$APP_ENV_FILE" RAZORPAY_WEBHOOK_SECRET
 fi
 
 # ---- pull ----

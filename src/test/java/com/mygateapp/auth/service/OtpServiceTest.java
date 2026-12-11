@@ -57,7 +57,7 @@ class OtpServiceTest {
         AppProperties properties = new AppProperties(
                 new AppProperties.Jwt(SECRET, "test", Duration.ofMinutes(15), Duration.ofDays(30)),
                 new AppProperties.Otp(6, Duration.ofMinutes(5), 5, Duration.ofSeconds(30), 5, 30, null, null, null, false, null),
-                new AppProperties.Sms("mock", null, null, null, null),
+                new AppProperties.Sms("mock", null, null, null, null, null, null),
                 new AppProperties.Push("log", null, 5),
                 new AppProperties.Cors(List.of()),
                 new AppProperties.RateLimit(false, 100),

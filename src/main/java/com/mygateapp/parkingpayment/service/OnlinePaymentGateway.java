@@ -1,12 +1,10 @@
 package com.mygateapp.parkingpayment.service;
 
-import org.springframework.stereotype.Component;
-
 /**
- * Integration point for an online payment provider (checkout + server-verified webhook). No provider has been
- * selected and no credentials exist, so the only implementation is {@link Disabled}: online payments are NOT
- * operational and {@code onlinePaymentEnabled} is always false. A real implementation must confirm payments only from
- * a signature-verified provider callback, never from a client-side success callback.
+ * Integration point for an online payment provider. {@code com.mygateapp.payments.config.PaymentConfig} picks
+ * Razorpay when it is configured ({@code PAYMENT_PROVIDER=razorpay}), else {@link Disabled}, and the parking
+ * settings report it as {@code onlinePaymentEnabled}. Payments are confirmed only after server-side verification
+ * with the provider ({@code com.mygateapp.payments.service.OnlinePaymentService}), never from a client callback.
  */
 public interface OnlinePaymentGateway {
 
@@ -14,7 +12,6 @@ public interface OnlinePaymentGateway {
 
     String providerName();
 
-    @Component
     class Disabled implements OnlinePaymentGateway {
 
         @Override

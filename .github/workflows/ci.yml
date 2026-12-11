@@ -183,7 +183,7 @@ jobs:
       - name: Upload compose file, scripts and nginx templates
         run: |
           scp -q deploy/docker-compose.hostinger.yml deploy/deploy-hostinger.sh deploy/bootstrap-hostinger.sh \
-            deploy/backup.sh deploy/create-super-admin.sh deploy/setup-nginx.sh "vps:$HOSTINGER_APP_DIR/"
+            deploy/backup.sh deploy/restore.sh deploy/create-super-admin.sh deploy/setup-nginx.sh "vps:$HOSTINGER_APP_DIR/"
           ssh vps "mkdir -p '$HOSTINGER_APP_DIR/nginx' && chmod +x '$HOSTINGER_APP_DIR'/*.sh"
           scp -q deploy/nginx/*.conf "vps:$HOSTINGER_APP_DIR/nginx/"
       - name: Sync settings and secrets, nginx + HTTPS
@@ -193,16 +193,26 @@ jobs:
           SMS_ACCOUNT_ID: ${{ secrets.SAFEGATE_SMS_ACCOUNT_ID }}
           SMS_API_KEY: ${{ secrets.SAFEGATE_SMS_API_KEY }}
           SMS_SENDER_ID: ${{ secrets.SAFEGATE_SMS_SENDER_ID }}
+          # MSG91 template id / Fast2SMS DLT message id (not secret) and Fast2SMS route (dlt | otp).
+          SMS_TEMPLATE_ID: ${{ vars.SAFEGATE_SMS_TEMPLATE_ID }}
+          SMS_ROUTE: ${{ vars.SAFEGATE_SMS_ROUTE }}
           FIREBASE_JSON_B64: ${{ secrets.SAFEGATE_FIREBASE_JSON_B64 }}
           OTP_TEST_NUMBERS: ${{ secrets.SAFEGATE_OTP_TEST_NUMBERS }}
           OTP_TEST_CODE: ${{ secrets.SAFEGATE_OTP_TEST_CODE }}
           # true = no SMS, every number signs in with SAFEGATE_OTP_BYPASS_CODE; false/unset = normal OTP.
           OTP_BYPASS_ENABLED: ${{ vars.SAFEGATE_OTP_BYPASS_ENABLED || 'false' }}
           OTP_BYPASS_CODE: ${{ secrets.SAFEGATE_OTP_BYPASS_CODE }}
+          # Online payments: none (default) | razorpay (one platform account; keys + webhook secret are secrets).
+          PAYMENT_PROVIDER: ${{ vars.SAFEGATE_PAYMENT_PROVIDER || 'none' }}
+          RAZORPAY_KEY_ID: ${{ secrets.SAFEGATE_RAZORPAY_KEY_ID }}
+          RAZORPAY_KEY_SECRET: ${{ secrets.SAFEGATE_RAZORPAY_KEY_SECRET }}
+          RAZORPAY_WEBHOOK_SECRET: ${{ secrets.SAFEGATE_RAZORPAY_WEBHOOK_SECRET }}
+          # Live keys (rzp_live_) are refused unless this is true: confirm merchant onboarding and settlement first.
+          PAYMENTS_LIVE_CONFIRMED: ${{ vars.SAFEGATE_PAYMENTS_LIVE_CONFIRMED || 'false' }}
         # Secrets travel on stdin (never on the remote command line, where other users could see them in ps).
         run: |
           {
-            for k in API_DOMAIN ADMIN_DOMAIN SITE_DOMAIN ACME_EMAIL SMS_PROVIDER SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID OTP_TEST_NUMBERS OTP_TEST_CODE OTP_BYPASS_ENABLED OTP_BYPASS_CODE; do
+            for k in API_DOMAIN ADMIN_DOMAIN SITE_DOMAIN ACME_EMAIL SMS_PROVIDER SMS_ACCOUNT_ID SMS_API_KEY SMS_SENDER_ID SMS_TEMPLATE_ID SMS_ROUTE OTP_TEST_NUMBERS OTP_TEST_CODE OTP_BYPASS_ENABLED OTP_BYPASS_CODE PAYMENT_PROVIDER RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET PAYMENTS_LIVE_CONFIRMED; do
               printf '%s=%s\n' "$k" "$(printf '%s' "${!k}" | tr -d '\r\n')"
             done
             printf 'FIREBASE_JSON_B64=%s\n' "$(printf '%s' "$FIREBASE_JSON_B64" | tr -d '\r\n ')"

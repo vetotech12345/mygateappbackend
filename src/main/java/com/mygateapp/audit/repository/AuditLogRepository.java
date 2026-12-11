@@ -9,6 +9,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+/**
+ * Authentication events (entity type AUTH: logins, OTPs, refreshes) are frequent, so a search without an entity type
+ * or action leaves them out; ask for {@code entityType=AUTH} (or one action, e.g. LOGIN_FAILURE) to see them.
+ */
 public interface AuditLogRepository extends JpaRepository<AuditLog, UUID> {
 
     @Query(value = """
@@ -16,6 +20,7 @@ public interface AuditLogRepository extends JpaRepository<AuditLog, UUID> {
             WHERE (:allSocieties = true OR a.societyId = :societyId)
               AND (:action IS NULL OR a.action = :action)
               AND (:entityType IS NULL OR a.entityType = :entityType)
+              AND (:entityType IS NOT NULL OR :action IS NOT NULL OR a.entityType <> 'AUTH')
               AND (:entityId IS NULL OR a.entityId = :entityId)
               AND (:actorId IS NULL OR a.actorUserId = :actorId)
               AND a.occurredAt >= :from AND a.occurredAt < :to

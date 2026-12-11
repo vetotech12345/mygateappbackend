@@ -254,16 +254,25 @@ public class AccessService {
      * per-guard toggle, be on duty, and be assigned to an active gate.
      */
     public UserAccess.GuardAccess requireOnDutyGuard(GuardPermission permission) {
-        UUID societyId = currentSocietyId();
-        UserAccess.GuardAccess guard = requireGuard(societyId);
-        if (!hasPermission(societyId, permission.rolePermission()) || !guard.permissions().contains(permission)) {
-            throw new ApiException(ErrorCode.GUARD_PERMISSION_DENIED);
-        }
+        UserAccess.GuardAccess guard = requireGuardWith(permission);
         if (!guard.onDuty()) {
             throw new ApiException(ErrorCode.GUARD_OFF_DUTY);
         }
         if (guard.gateId() == null) {
             throw new ApiException(ErrorCode.GUARD_NO_GATE);
+        }
+        return guard;
+    }
+
+    /**
+     * The caller is an active guard of the current society with the role permission and the per-guard toggle. Being on
+     * duty now is not required: for gate actions done earlier in a shift and sent later (guard offline mode).
+     */
+    public UserAccess.GuardAccess requireGuardWith(GuardPermission permission) {
+        UUID societyId = currentSocietyId();
+        UserAccess.GuardAccess guard = requireGuard(societyId);
+        if (!hasPermission(societyId, permission.rolePermission()) || !guard.permissions().contains(permission)) {
+            throw new ApiException(ErrorCode.GUARD_PERMISSION_DENIED);
         }
         return guard;
     }

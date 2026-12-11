@@ -38,6 +38,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -194,6 +195,25 @@ public class DeliveryService {
         return toResponse(delivery, true);
     }
 
+    /**
+     * Guard offline mode (V21): an agent's exit recorded on the gate phone while it had no network, applied when it syncs at the
+     * time it happened. Exits never let anyone in, so they are the only gate actions that can wait for the network.
+     * Returns the exit time recorded (never before the entry), or empty when the exit was already recorded (an earlier
+     * attempt from the phone may have got through, or another guard recorded it).
+     */
+    @Transactional
+    public Optional<Instant> recordOfflineExit(UUID id, Instant at, UserAccess.GuardAccess guard) {
+        Delivery delivery = lockInSociety(id, guard.societyId());
+        if (delivery.getMovement().getStatus() == MovementStatus.EXITED) {
+            return Optional.empty();
+        }
+        GateMovementPolicy.recordExit(delivery.getMovement(), at, guard.gateId(), access.currentUserId(),
+                GateMovementPolicy.DELIVERY);
+        record(delivery, "EXITED", "Agent exited", "Recorded while the gate was offline", currentUser(), guard.gateId(),
+                delivery.getMovement().getExitAt());
+        return Optional.of(delivery.getMovement().getExitAt());
+    }
+
     // ------------------------------------------------------------------- reads
 
     @Transactional(readOnly = true)
@@ -291,6 +311,11 @@ public class DeliveryService {
     }
 
     private void record(Delivery delivery, String type, String title, String description, User actor, UUID gateId) {
+        record(delivery, type, title, description, actor, gateId, clock.instant());
+    }
+
+    private void record(Delivery delivery, String type, String title, String description, User actor, UUID gateId,
+                        Instant at) {
         DeliveryEvent event = new DeliveryEvent();
         event.setDeliveryId(delivery.getId());
         event.setSocietyId(delivery.getSocietyId());
@@ -301,7 +326,7 @@ public class DeliveryService {
         event.setActorUserId(actor == null ? null : actor.getId());
         event.setActorName(actor == null ? "Society rules" : actor.displayName());
         event.setGateId(gateId);
-        event.setOccurredAt(clock.instant());
+        event.setOccurredAt(at);
         events.save(event);
     }
 

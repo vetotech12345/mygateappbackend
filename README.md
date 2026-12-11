@@ -7,22 +7,45 @@ React society-admin dashboard. Multi-society, PostgreSQL, Redis, JWT + refresh t
 | --- | --- |
 | Stack | Java 21 · Spring Boot 4.1.2 · Spring Security 7 (OAuth2 resource server, HS256 JWT) · Spring Data JPA / Hibernate 7 · Flyway · PostgreSQL 17 · Redis 7 · springdoc-openapi 3 · Firebase Admin SDK 9 |
 | Architecture | Modular monolith, package per feature (`com.mygateapp.<module>`) — see [docs/architecture.md](docs/architecture.md) |
-| Database | 80 tables, 15 Flyway migrations — see [docs/database.md](docs/database.md) and [docs/PARKING_DATABASE_DESIGN.md](docs/PARKING_DATABASE_DESIGN.md) |
-| API | 219 paths under `/api/v1` — see [docs/api-contracts.md](docs/api-contracts.md); vehicles & parking (55 of them): [docs/PARKING_API_CONTRACTS.md](docs/PARKING_API_CONTRACTS.md); Swagger UI for all |
-| Flutter contract | [FLUTTER_BACKEND_API_MAPPING.md](FLUTTER_BACKEND_API_MAPPING.md) |
+| Database | 84 tables, 22 Flyway migrations (V1–V22) — see [docs/database.md](docs/database.md) and [docs/PARKING_DATABASE_DESIGN.md](docs/PARKING_DATABASE_DESIGN.md) |
+| API | 234 paths under `/api/v1` (2026-12-11) — see [docs/api-contracts.md](docs/api-contracts.md); vehicles & parking (55 of them): [docs/PARKING_API_CONTRACTS.md](docs/PARKING_API_CONTRACTS.md); Swagger UI for all |
+| Flutter contract | [FLUTTER_BACKEND_API_MAPPING.md](FLUTTER_BACKEND_API_MAPPING.md); Part 1 endpoints: [BACKEND_API_CONTRACT.md](BACKEND_API_CONTRACT.md) |
+| Production launch (Part 1) | [PART_1_IMPLEMENTATION_STATUS.md](PART_1_IMPLEMENTATION_STATUS.md) and the other documents listed under [Documents](#documents) |
 
 ## Status
 
 | Area | State |
 | --- | --- |
 | All 12 Phase 1 modules (auth, societies, structure, residents, guards/gates, visitors, deliveries, domestic staff, complaints, notices, notifications, reports/audit) | Implemented and covered by automated tests |
-| Vehicles & parking (V9): society parking settings, vehicle registry and approval, areas, slots, allocations, permits, resident and visitor parking requests, gate verification / entry / exit, pricing, quotes, manual and gate payments, receipts, refunds, waivers, reports, notifications, jobs | Implemented and covered by automated tests. **Online payments are not available** (no provider; interface only). Flutter / React parking integration **not tested end to end** — see [docs/FLUTTER_PARKING_API_MAPPING.md](docs/FLUTTER_PARKING_API_MAPPING.md) and [docs/REACT_ADMIN_PARKING_API_MAPPING.md](docs/REACT_ADMIN_PARKING_API_MAPPING.md) |
+| Vehicles & parking (V9): society parking settings, vehicle registry and approval, areas, slots, allocations, permits, resident and visitor parking requests, gate verification / entry / exit, pricing, quotes, manual and gate payments, receipts, refunds, waivers, reports, notifications, jobs | Implemented and covered by automated tests. Online payments through Razorpay since V17 (Part 1), off until keys are configured. Flutter / React parking integration **not tested end to end** — see [docs/FLUTTER_PARKING_API_MAPPING.md](docs/FLUTTER_PARKING_API_MAPPING.md) and [docs/REACT_ADMIN_PARKING_API_MAPPING.md](docs/REACT_ADMIN_PARKING_API_MAPPING.md) |
 | Configurable roles (V13–V15): 17 predefined roles (Super Admin, Society Admin, Resident, Guard and 13 staff templates such as Treasurer, Accountant, Auditor, Read-Only Admin, Helpdesk Manager), custom roles per society, one permission per operation (view, create, edit, delete, approve, assign, manage, export), role management API that refuses privilege escalation and self-change and audits every change | Implemented and covered by automated tests, plus a black-box role attack in CI ([scripts/security/](scripts/security/README.md)). The dashboard (safegatedashboard) has the Roles page and shows only the actions a role may take |
-| Automated tests | **307 tests** (JUnit 5, Mockito, Spring Boot Test, Testcontainers PostgreSQL + Redis) — all passing |
+| Automated tests | **378 tests** (JUnit 5, Mockito, Spring Boot Test, Testcontainers PostgreSQL + Redis) — all passing on 2026-12-11 ([BACKEND_TEST_REPORT.md](BACKEND_TEST_REPORT.md)) |
 | Local run | Verified with `mvnw spring-boot:run` and with the Docker image (`docker compose --profile app`): migrations, Redis, demo data and a 26-step live smoke test against the running server |
-| SMS (OTP) | Mock provider (dev) works. Twilio provider implemented but **not tested against the live Twilio API** |
+| SMS (OTP) | Mock provider (dev) works. Twilio, MSG91 and Fast2SMS (DLT) providers implemented and tested against HTTP stubs, **not against the live services** (no accounts yet) |
 | Push (FCM) | Outbox, retries and token cleanup tested with the log provider; Firebase SDK initialisation tested with a generated key. **Real delivery not tested** (needs a Firebase project and device) |
-| Flutter / React integration | **Not tested end to end yet** — checklist in the mapping document |
+| Flutter / React integration | Flutter: the app's live API suite (57 tests) passes against this backend on a new database at V22 ([END_TO_END_TEST_REPORT.md](END_TO_END_TEST_REPORT.md)); tests on physical phones still to do. React: not tested end to end here |
+
+## Documents
+
+Part 1 (production launch, December 2026). The Flutter app's own reports are in the Flutter repository root.
+
+| Document | Content |
+| --- | --- |
+| [EXISTING_SYSTEM_ANALYSIS.md](EXISTING_SYSTEM_ANALYSIS.md) | The three projects as found when Part 1 started |
+| [FEATURE_GAP_ANALYSIS.md](FEATURE_GAP_ANALYSIS.md) | Every Part 1 requirement, before and after |
+| [BACKEND_FLUTTER_DEVELOPMENT_PLAN.md](BACKEND_FLUTTER_DEVELOPMENT_PLAN.md) | How features are built, launch steps, proposed Part 2 order |
+| [PART_1_IMPLEMENTATION_STATUS.md](PART_1_IMPLEMENTATION_STATUS.md) | Per-feature report: files, APIs, migrations, tests, open items |
+| [PART_2_IMPLEMENTATION_STATUS.md](PART_2_IMPLEMENTATION_STATUS.md) | Part 2 (not started; needs the owner's approval) |
+| [FLUTTER_BACKEND_API_MAPPING.md](FLUTTER_BACKEND_API_MAPPING.md) | Every Flutter screen and the endpoints it uses (section 15: Part 1) |
+| [BACKEND_API_CONTRACT.md](BACKEND_API_CONTRACT.md) | Part 1 endpoints in detail |
+| [DATABASE_MIGRATION_GUIDE.md](DATABASE_MIGRATION_GUIDE.md) | V17–V22, applying them in production, rollback |
+| [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md) | Backend settings, server `.env`, CI secrets, Flutter build options |
+| [EXTERNAL_INTEGRATION_SETUP.md](EXTERNAL_INTEGRATION_SETUP.md) | SMS (DLT), Firebase, Razorpay, Google Play accounts |
+| [BACKEND_TEST_REPORT.md](BACKEND_TEST_REPORT.md) | Backend test results |
+| [END_TO_END_TEST_REPORT.md](END_TO_END_TEST_REPORT.md) | App against the real backend; physical-device test plan |
+| [REACT_ADMIN_PENDING_TASKS.md](REACT_ADMIN_PENDING_TASKS.md) | Dashboard work Part 1 needs (the dashboard itself was not changed) |
+| [PRODUCTION_DEPLOYMENT_CHECKLIST.md](PRODUCTION_DEPLOYMENT_CHECKLIST.md) | Settings, deploy and post-deploy checks |
+| Flutter repository: `FLUTTER_TEST_REPORT.md`, `ANDROID_RELEASE_CHECKLIST.md`, `IOS_RELEASE_CHECKLIST.md` | App tests, Android and iOS release preparation |
 
 ## Production deployment
 
@@ -239,14 +262,15 @@ src/main/resources/db/migration/   Flyway migrations V1–V15
 
 ## Known limitations / next steps
 
-- Twilio SMS and Firebase delivery are implemented but untested against the live services (no credentials here).
+- SMS (Twilio, MSG91, Fast2SMS), Firebase delivery and Razorpay are implemented but untested against the live
+  services (no credentials here): [EXTERNAL_INTEGRATION_SETUP.md](EXTERNAL_INTEGRATION_SETUP.md).
 - Uploaded files are stored on local disk; use a shared volume or swap `FileStorage` for object storage when running
   several instances.
 - Self-registration of residents is not in Phase 1: residents are created by admins or requested by a flat owner.
 - `X-Society-Id` lets multi-society users pick a society; the Flutter app does not send it yet (single-society users
   need nothing).
-- Parking: online payments are not operational (no provider selected; `OnlinePaymentGateway` is a disabled
-  interface). Cash / UPI / card at the gate and office payments (incl. bank transfer) work.
+- Online payments (maintenance bills and parking) use Razorpay when it is configured (V17), and are off until
+  then. Cash / UPI / card at the gate and office payments (incl. bank transfer) work as before.
 - Parking: guards created before V9 do not have the `VEHICLE_ENTRY` toggle; grant it with `PUT /guards/{id}`. The
   React admin knows only three guard toggles: the Edit guard form of a guard that has `VEHICLE_ENTRY` fails its
   validation and cannot be saved, and guards created from React never get `VEHICLE_ENTRY` — see

@@ -4,7 +4,10 @@ import com.mygateapp.common.Pages;
 import com.mygateapp.common.dto.PageResponse;
 import com.mygateapp.exception.ApiException;
 import com.mygateapp.exception.ErrorCode;
+import com.mygateapp.audit.service.AuditService;
+import com.mygateapp.notifications.dto.DeviceDtos;
 import com.mygateapp.notifications.dto.NotificationResponse;
+import com.mygateapp.security.Permission;
 import com.mygateapp.notifications.entity.Notification;
 import com.mygateapp.notifications.entity.NotificationOutbox;
 import com.mygateapp.notifications.enums.NotificationType;
@@ -42,15 +45,18 @@ public class NotificationService {
     private final JdbcTemplate jdbc;
     private final AccessService access;
     private final ApplicationEventPublisher events;
+    private final AuditService audit;
     private final Clock clock;
 
     public NotificationService(NotificationRepository notifications, OutboxRepository outbox, JdbcTemplate jdbc,
-                               AccessService access, ApplicationEventPublisher events, Clock clock) {
+                               AccessService access, ApplicationEventPublisher events,
+                               AuditService audit, Clock clock) {
         this.notifications = notifications;
         this.outbox = outbox;
         this.jdbc = jdbc;
         this.access = access;
         this.events = events;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -115,8 +121,42 @@ public class NotificationService {
     @Transactional(readOnly = true)
     public PageResponse<NotificationResponse> list(Integer page, Integer size) {
         UUID userId = access.currentUserId();
-        return PageResponse.of(notifications.findByUserIdOrderByCreatedAtDesc(userId, Pages.of(page, size)),
-                NotificationResponse::of);
+        var found = notifications.findByUserIdOrderByCreatedAtDesc(userId, Pages.of(page, size));
+        Map<UUID, NotificationOutbox.Status> statuses = new java.util.HashMap<>();
+        if (found.hasContent()) {
+            outbox.findByNotificationIdIn(found.getContent().stream().map(Notification::getId).toList())
+                    .forEach(job -> statuses.put(job.getNotificationId(), job.getStatus()));
+        }
+        return PageResponse.of(found, n -> NotificationResponse.of(n, statuses.get(n.getId())));
+    }
+
+    /**
+     * Society office: one announcement pushed to every active member of the chosen group (residents, guards, office
+     * staff or all). Needs NOTICE_PUBLISH in that society; inactive accounts and other societies are never reached.
+     */
+    @Transactional
+    public DeviceDtos.BroadcastResponse broadcast(DeviceDtos.BroadcastRequest request) {
+        UUID societyId = access.resolveSocietyId(request.societyId());
+        access.require(societyId, Permission.NOTICE_PUBLISH);
+        String types = switch (request.audience()) {
+            case ALL -> "'RESIDENT', 'GUARD', 'ADMIN'";
+            case RESIDENTS -> "'RESIDENT'";
+            case GUARDS -> "'GUARD'";
+            case STAFF -> "'ADMIN'";
+        };
+        List<UUID> recipients = jdbc.queryForList("""
+                SELECT DISTINCT sm.user_id FROM society_memberships sm
+                JOIN roles r ON r.code = sm.role_code
+                JOIN users u ON u.id = sm.user_id
+                WHERE sm.society_id = ? AND sm.status = 'ACTIVE' AND u.status = 'ACTIVE'
+                  AND r.base_type IN (%s)
+                """.formatted(types), UUID.class, societyId);
+        send(recipients, societyId, NotificationType.ANNOUNCEMENT, request.title().trim(), request.body().trim(),
+                null, null, false);
+        audit.record(societyId, "NOTIFICATION_BROADCAST", "NOTIFICATION", null,
+                "Announcement sent to " + recipients.size() + " people",
+                Map.of("audience", request.audience().name(), "title", request.title().trim()));
+        return new DeviceDtos.BroadcastResponse(recipients.size());
     }
 
     @Transactional(readOnly = true)

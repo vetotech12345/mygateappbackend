@@ -28,6 +28,9 @@ public final class VisitorEnums {
 
     public enum Source { WALK_IN, INVITATION }
 
+    /** How often an invitation lets the visitor in: once, or again and again inside its window. */
+    public enum EntryMode { SINGLE, MULTIPLE }
+
     public enum ApprovalStatus { PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED }
 
     /** Single status used by the Flutter app, derived from approval + movement + source. */
@@ -36,5 +39,5 @@ public final class VisitorEnums {
     /** Flutter list scopes. */
     public enum Scope { PENDING, EXPECTED, INSIDE, HISTORY }
 
-    public enum EventType { CREATED, INVITED, APPROVED, REJECTED, CANCELLED, EXPIRED, ENTERED, EXITED, PASS_VERIFIED }
+    public enum EventType { CREATED, INVITED, APPROVED, REJECTED, CANCELLED, EXPIRED, ENTERED, EXITED, PASS_VERIFIED, PASS_USED }
 }

@@ -97,6 +97,9 @@ public enum ErrorCode {
     INVITE_EXPIRED(HttpStatus.BAD_REQUEST, "This invite has expired."),
     INVITE_CANCELLED(HttpStatus.BAD_REQUEST, "This invite was cancelled by the resident."),
     INVITE_ALREADY_USED(HttpStatus.CONFLICT, "This invite has already been used."),
+    OFFLINE_ACTION_TOO_OLD(HttpStatus.BAD_REQUEST,
+            "This was recorded offline too long ago to apply. Ask the society office to correct the record."),
+    INVITE_ENTRIES_USED(HttpStatus.CONFLICT, "Every entry this pass allows has been used."),
     INVALID_INVITE_WINDOW(HttpStatus.BAD_REQUEST, "The invite time window is not valid."),
 
     // Deliveries
@@ -115,6 +118,11 @@ public enum ErrorCode {
     STAFF_NOT_INSIDE(HttpStatus.CONFLICT, "Check-out already recorded."),
     STAFF_MOBILE_TAKEN(HttpStatus.CONFLICT, "A staff member with this mobile number is already registered."),
     STAFF_PASS_TAKEN(HttpStatus.CONFLICT, "This pass number is already in use."),
+    STAFF_REGISTRATION_CLOSED(HttpStatus.CONFLICT, "The society office has already decided on this registration."),
+    STAFF_REGISTRATION_LIMIT(HttpStatus.CONFLICT,
+            "Your flat already has 5 registrations waiting for the society office. Wait for a decision to add more."),
+    STAFF_FLAT_LIMIT(HttpStatus.CONFLICT, "A flat can have at most 20 domestic help. Remove someone to add another."),
+    STAFF_ADD_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "You have added many people today. Please try again tomorrow."),
 
     // Complaints
     COMPLAINT_NOT_FOUND(HttpStatus.NOT_FOUND, "This complaint no longer exists."),
@@ -190,6 +198,10 @@ public enum ErrorCode {
     PAYMENT_INVALID_STATE(HttpStatus.CONFLICT, "This payment cannot be changed in its current state."),
     NOTHING_TO_PAY(HttpStatus.CONFLICT, "There is nothing outstanding to pay."),
     ONLINE_PAYMENT_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Online payment is not available. Pay at the gate or the society office."),
+    PAYMENT_PROVIDER_ERROR(HttpStatus.BAD_GATEWAY, "The payment service did not respond. Please try again in a moment."),
+    PAYMENT_SIGNATURE_INVALID(HttpStatus.BAD_REQUEST, "This payment could not be verified."),
+    ONLINE_ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "This payment does not exist."),
+    PAYMENT_WEBHOOK_REJECTED(HttpStatus.UNAUTHORIZED, "Webhook signature is not valid."),
     RECEIPT_NOT_FOUND(HttpStatus.NOT_FOUND, "This receipt does not exist."),
 
     // Household (V10)

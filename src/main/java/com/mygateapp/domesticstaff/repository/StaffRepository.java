@@ -21,6 +21,13 @@ public interface StaffRepository extends JpaRepository<DomesticStaff, UUID> {
 
     boolean existsBySocietyIdAndMobile(UUID societyId, String mobile);
 
+    /** One person is one row per society (uq_staff_mobile): a resident's registration finds and locks it. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM DomesticStaff s WHERE s.societyId = :societyId AND s.mobile = :mobile")
+    Optional<DomesticStaff> findBySocietyAndMobileForUpdate(@Param("societyId") UUID societyId, @Param("mobile") String mobile);
+
+    long countByRegisteredFlatIdAndApprovalStatus(UUID registeredFlatId, DomesticStaff.Approval approvalStatus);
+
     boolean existsBySocietyIdAndPassNumber(UUID societyId, String passNumber);
 
     /**
@@ -33,6 +40,7 @@ public interface StaffRepository extends JpaRepository<DomesticStaff, UUID> {
               AND (:restrictToFlats = false OR EXISTS (SELECT 1 FROM StaffFlatAssignment a
                    WHERE a.staffId = s.id AND a.active = true AND a.flat.id IN :flatIds))
               AND (:status IS NULL OR s.status = :status)
+              AND (:approval IS NULL OR s.approvalStatus = :approval)
               AND (:inside IS NULL OR s.inside = :inside)
               AND (:category IS NULL OR s.category = :category)
               AND (:q IS NULL OR LOWER(s.name) LIKE :q ESCAPE '\\' OR s.mobile LIKE :q ESCAPE '\\'
@@ -41,7 +49,7 @@ public interface StaffRepository extends JpaRepository<DomesticStaff, UUID> {
             """)
     Page<DomesticStaff> search(@Param("societyId") UUID societyId, @Param("restrictToFlats") boolean restrictToFlats,
                                @Param("flatIds") Collection<UUID> flatIds, @Param("status") ActiveStatus status,
-                               @Param("inside") Boolean inside, @Param("category") DomesticStaff.Category category,
+                               @Param("approval") DomesticStaff.Approval approval, @Param("inside") Boolean inside, @Param("category") DomesticStaff.Category category,
                                @Param("q") String likePattern, Pageable pageable);
 
     long countBySocietyIdAndInsideTrue(UUID societyId);

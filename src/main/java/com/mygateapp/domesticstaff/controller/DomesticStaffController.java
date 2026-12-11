@@ -14,6 +14,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,6 +35,7 @@ public class DomesticStaffController {
 
     private static final String ADMINS = "hasAnyRole('SOCIETY_STAFF','SUPER_ADMIN')";
     private static final String MEMBERS = "hasAnyRole('RESIDENT','GUARD','SOCIETY_STAFF','SUPER_ADMIN')";
+    private static final String RESIDENTS = "hasRole('RESIDENT')";
 
     private final DomesticStaffService service;
 
@@ -43,13 +45,69 @@ public class DomesticStaffController {
 
     @GetMapping
     @PreAuthorize(MEMBERS)
-    @Operation(summary = "Staff list: residents get staff assigned to their flats; guards and admins the society")
+    @Operation(summary = "Staff list: residents get active staff assigned to their flats; guards active staff of the "
+            + "society; the office everyone (approval=PENDING: registrations waiting for approval)")
     public PageResponse<StaffDtos.StaffResponse> list(@RequestParam(required = false) String q,
                                                       @RequestParam(required = false) DomesticStaff.Presence presence,
                                                       @RequestParam(required = false) DomesticStaff.Category category,
+                                                      @RequestParam(required = false) DomesticStaff.Approval approval,
                                                       @RequestParam(required = false) Integer page,
                                                       @RequestParam(required = false) Integer size) {
-        return service.list(q, presence, category, page, size);
+        return service.list(q, presence, category, approval, page, size);
+    }
+
+    @GetMapping("/mine")
+    @PreAuthorize(RESIDENTS)
+    @Operation(summary = "The resident's domestic help: everyone linked to their flats, with the registration status "
+            + "(pending, approved, rejected)")
+    public PageResponse<StaffDtos.StaffResponse> mine(@RequestParam(required = false) Integer page,
+                                                      @RequestParam(required = false) Integer size) {
+        return service.mine(page, size);
+    }
+
+    @PostMapping("/registrations")
+    @PreAuthorize(RESIDENTS)
+    @Operation(summary = "Add domestic help to the resident's flat (STAFF_REGISTER_OWN)",
+            description = "Someone new to the society waits for the society office (outcome SUBMITTED; INACTIVE until "
+                    + "approved). Someone the society already approved is linked at once (LINKED); someone another "
+                    + "flat registered and the office has not decided on yet is linked too (LINKED_PENDING). One person "
+                    + "is stored once per society, by mobile number. Upload the photo next with POST /{id}/photo.")
+    public StaffDtos.RegistrationResult register(@Valid @RequestBody StaffDtos.RegistrationRequest request) {
+        return service.register(request);
+    }
+
+    @PutMapping("/registrations/{id}")
+    @PreAuthorize(RESIDENTS)
+    @Operation(summary = "Correct a registration waiting for approval, or resubmit a rejected one (residents of the "
+            + "flat it was registered for)")
+    public StaffDtos.StaffResponse updateRegistration(@PathVariable UUID id,
+                                                      @Valid @RequestBody StaffDtos.RegistrationUpdate request) {
+        return service.updateRegistration(id, request);
+    }
+
+    @DeleteMapping("/{id}/flats/{flatId}")
+    @PreAuthorize(RESIDENTS)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Remove domestic help from the resident's flat; a registration not approved yet is withdrawn "
+            + "when no flat is left")
+    public void removeFromFlat(@PathVariable UUID id, @PathVariable UUID flatId) {
+        service.removeFromFlat(id, flatId);
+    }
+
+    @PostMapping("/{id}/approve")
+    @PreAuthorize(ADMINS)
+    @Operation(summary = "Approve domestic help a resident registered (STAFF_APPROVE); optionally hand out the pass",
+            description = "Activating the registration with PATCH /{id}/status does the same.")
+    public StaffDtos.StaffResponse approve(@PathVariable UUID id,
+                                           @Valid @RequestBody(required = false) StaffDtos.ApproveRequest request) {
+        return service.approve(id, request);
+    }
+
+    @PostMapping("/{id}/reject")
+    @PreAuthorize(ADMINS)
+    @Operation(summary = "Reject domestic help a resident registered (STAFF_APPROVE); the residents get the reason")
+    public StaffDtos.StaffResponse reject(@PathVariable UUID id, @Valid @RequestBody StaffDtos.RejectRequest request) {
+        return service.reject(id, request);
     }
 
     @GetMapping("/attendance")
@@ -100,8 +158,9 @@ public class DomesticStaffController {
     }
 
     @PostMapping(path = "/{id}/photo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize(ADMINS)
-    @Operation(summary = "Upload the staff photo (multipart part 'photo', JPEG/PNG/WebP, max 5 MB)")
+    @PreAuthorize("hasAnyRole('RESIDENT','SOCIETY_STAFF','SUPER_ADMIN')")
+    @Operation(summary = "Upload the staff photo (multipart part 'photo', JPEG/PNG/WebP, max 5 MB)",
+            description = "The office; residents only for a registration of their flat that is not approved yet.")
     public StaffDtos.StaffResponse uploadPhoto(@PathVariable UUID id, @RequestPart("photo") MultipartFile photo) {
         return service.uploadPhoto(id, photo);
     }

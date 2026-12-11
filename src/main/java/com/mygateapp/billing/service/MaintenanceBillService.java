@@ -199,6 +199,62 @@ public class MaintenanceBillService {
         return toResponse(bill);
     }
 
+    // ----------------------------------------------------------- online payment
+
+    /** What an online payment of a bill would charge: always the whole balance, computed here. */
+    public record OnlineCharge(UUID societyId, UUID flatId, BigDecimal amount, String currency, String description) {
+    }
+
+    /**
+     * A resident of the bill's flat starts paying it online. Only residents of that flat may (BILL_VIEW_OWN); the
+     * office records offline payments instead. Refused for settled bills.
+     */
+    @Transactional(readOnly = true)
+    public OnlineCharge onlineCharge(UUID billId) {
+        MaintenanceBill bill = bills.findById(billId).orElseThrow(() -> new ApiException(ErrorCode.BILL_NOT_FOUND));
+        access.ensureInScope(bill.getSocietyId(), ErrorCode.BILL_NOT_FOUND);
+        if (!access.isResidentOf(bill.getFlat().getId())) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED, "Only a resident of this flat can pay its bill online.");
+        }
+        access.requireResidentFlat(bill.getFlat().getId(), Permission.BILL_VIEW_OWN);
+        if (bill.getStatus().settled() || bill.balance().signum() <= 0) {
+            throw new ApiException(ErrorCode.BILL_SETTLED, bill.getStatus() == MaintenanceBill.Status.WAIVED
+                    ? "This bill has been waived." : "This bill is already paid in full.");
+        }
+        return new OnlineCharge(bill.getSocietyId(), bill.getFlat().getId(), bill.balance(), bill.getCurrency(),
+                "Maintenance " + MONTH.format(bill.getPeriod()) + " · " + bill.getFlat().toRef().label());
+    }
+
+    /**
+     * Applies an online payment the provider confirmed (verified server-side). Returns false, changing nothing, when
+     * the bill was settled meanwhile or the amount is now more than the balance: the money then needs a refund.
+     * No caller permission is checked: the verified provider confirmation is the authority.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean settleOnline(UUID billId, BigDecimal amount, String providerPaymentId, Instant paidAt) {
+        MaintenanceBill bill = bills.findByIdForUpdate(billId).orElse(null);
+        if (bill == null || bill.getStatus().settled() || Money.scale(amount).compareTo(bill.balance()) > 0) {
+            return false;
+        }
+        BillPayment payment = new BillPayment();
+        payment.setBill(bill);
+        payment.setSocietyId(bill.getSocietyId());
+        payment.setAmount(Money.scale(amount));
+        payment.setPaidAt(paidAt);
+        payment.setMethod(BillPayment.Method.ONLINE);
+        payment.setReference(providerPaymentId.length() <= 60 ? providerPaymentId : providerPaymentId.substring(0, 60));
+        payment.setRecordedBy(null);
+        payment.setCreatedAt(clock.instant());
+        payments.save(payment);
+        bill.addPayment(payment);
+        bills.flush();
+        notifications.notifyUsers(flatMemberships.findActiveResidentUserIds(List.of(bill.getFlat().getId())),
+                bill.getSocietyId(), NotificationType.MAINTENANCE_BILL, "Payment received",
+                rupees(payment.getAmount()) + " received online for " + MONTH.format(bill.getPeriod()) + ".",
+                Notification.ReferenceType.MAINTENANCE_BILL, bill.getId());
+        return true;
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** Null for the society office (every flat), else the caller's flats in the society. */

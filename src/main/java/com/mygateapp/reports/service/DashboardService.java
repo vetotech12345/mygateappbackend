@@ -11,12 +11,15 @@ import com.mygateapp.security.AccessService;
 import com.mygateapp.security.Permission;
 import com.mygateapp.society.entity.Society;
 import com.mygateapp.society.service.SocietyService;
+import com.mygateapp.visitors.entity.Visitor;
 import com.mygateapp.visitors.enums.VisitorEnums;
 import com.mygateapp.visitors.service.VisitorService;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -89,6 +92,10 @@ public class DashboardService {
         access.requireGuard(societyId);
         TimeRanges.Range today = today(societyId);
         MapSqlParameterSource p = params(societyId, today);
+        // For recurring passes (V20): today's day code and the society's local time.
+        ZonedDateTime local = clock.instant().atZone(societyService.requireSociety(societyId).zoneId());
+        p.addValue("todayCode", "%" + Visitor.code(local.getDayOfWeek()) + "%")
+                .addValue("localTime", Time.valueOf(local.toLocalTime().withNano(0)));
         return new DashboardDtos.GuardDashboard(
                 count("""
                         SELECT COUNT(*) FROM visitors WHERE society_id = :societyId
@@ -100,6 +107,8 @@ public class DashboardService {
                         SELECT COUNT(*) FROM visitors WHERE society_id = :societyId AND approval_status = 'APPROVED'
                           AND movement_status = 'NOT_ENTERED'
                           AND (source = 'WALK_IN' OR (valid_from <= :now AND valid_until >= :now))
+                          AND (max_entries IS NULL OR entries_used < max_entries)
+                          AND (recurrence_days IS NULL OR (recurrence_days LIKE :todayCode AND daily_end >= :localTime))
                         """, p),
                 count("SELECT COUNT(*) FROM visitors WHERE society_id = :societyId AND movement_status = 'INSIDE'", p),
                 count("SELECT COUNT(*) FROM deliveries WHERE society_id = :societyId AND requested_at >= :start AND requested_at < :end", p),

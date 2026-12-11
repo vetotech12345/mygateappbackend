@@ -34,6 +34,8 @@ public class SecurityConfig {
     public static final Set<String> PUBLIC_AUTH_PATHS = Set.of(
             "/api/v1/auth/request-otp", "/api/v1/auth/verify-otp", "/api/v1/auth/refresh", "/api/v1/auth/logout");
     public static final String SIGNED_FILES = "/api/v1/files/**";
+    /** Provider callbacks, authenticated by their own HMAC signature instead of a bearer token. */
+    public static final String PAYMENT_WEBHOOKS = "/api/v1/payments/razorpay/webhook";
 
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, JwtDecoder jwtDecoder, JwtAuthenticationConverter converter,
@@ -51,6 +53,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.POST, PUBLIC_AUTH_PATHS.toArray(String[]::new)).permitAll()
                         .requestMatchers(HttpMethod.GET, SIGNED_FILES).permitAll()
+                        .requestMatchers(HttpMethod.POST, PAYMENT_WEBHOOKS).permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/error").permitAll()

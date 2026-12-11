@@ -39,7 +39,7 @@ class OtpBypassTest {
                 new AppProperties.Jwt(SECRET, "test", Duration.ofMinutes(15), Duration.ofDays(30)),
                 new AppProperties.Otp(6, Duration.ofMinutes(5), 5, Duration.ofSeconds(30), 5, 30, null,
                         List.of("9097592388"), "111111", bypass, bypassCode),
-                new AppProperties.Sms("twilio", "acc", "key", "sender", "https://api.twilio.com"),
+                new AppProperties.Sms("twilio", "acc", "key", "sender", "https://api.twilio.com", null, null),
                 new AppProperties.Push("log", null, 5),
                 new AppProperties.Cors(List.of("https://admin.example.com")),
                 new AppProperties.RateLimit(true, 240),

@@ -24,9 +24,5 @@ find "$OUT" -name 'db-*.dump' -mtime +"$KEEP_DAYS" -delete
 find "$OUT" -name 'uploads-*.tar.gz' -mtime +"$KEEP_DAYS" -delete
 echo "$(date -u) backup ok: db-$STAMP.dump ($(du -h "$OUT/db-$STAMP.dump" | cut -f1))"
 
-# Restore (stops the backend while the database is replaced):
-#   cd /opt/safegate-be
-#   docker compose -p safegate --env-file .env -f docker-compose.hostinger.yml stop app
-#   docker compose -p safegate --env-file .env -f docker-compose.hostinger.yml exec -T postgres \
-#     sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < backups/db-XXXX.dump
-#   docker compose -p safegate --env-file .env -f docker-compose.hostinger.yml start app
+# Restore: ./restore.sh backups/db-<stamp>.dump [backups/uploads-<stamp>.tar.gz]
+# (checks the files, takes a safety backup, replaces the database in one transaction, restarts the backend).

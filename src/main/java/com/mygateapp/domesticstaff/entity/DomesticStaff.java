@@ -20,7 +20,8 @@ import lombok.Setter;
 public class DomesticStaff extends VersionedEntity {
 
     public enum Category {
-        MAID("Maid"), DRIVER("Driver"), COOK("Cook"), CLEANER("Cleaner"), OTHER("Other");
+        MAID("Maid"), DRIVER("Driver"), COOK("Cook"), CLEANER("Cleaner"), BABYSITTER("Babysitter"),
+        CARETAKER("Caretaker"), OTHER("Other");
 
         private final String label;
 
@@ -34,6 +35,20 @@ public class DomesticStaff extends VersionedEntity {
     }
 
     public enum Presence { INSIDE, OUTSIDE }
+
+    /**
+     * The society's decision on someone a resident registered (V18). Staff the office registers are APPROVED. Only
+     * APPROVED people can be ACTIVE, so the gate never checks in a registration nobody approved.
+     */
+    public enum Approval {
+        /** Waiting for the society office. */
+        PENDING,
+        APPROVED,
+        /** Not approved; the reason is in {@code decisionNote}. Residents of the flat may correct and resubmit. */
+        REJECTED,
+        /** Withdrawn: residents removed the person from every flat before a decision. */
+        CANCELLED
+    }
 
     @Column(name = "society_id", nullable = false)
     private UUID societyId;
@@ -72,4 +87,37 @@ public class DomesticStaff extends VersionedEntity {
 
     @Column(name = "created_by")
     private UUID createdBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "approval_status", nullable = false, length = 20)
+    private Approval approvalStatus = Approval.APPROVED;
+
+    /** The flat a resident registered this person for (null: registered by the office). */
+    @Column(name = "registered_flat_id")
+    private UUID registeredFlatId;
+
+    @Column(name = "registered_by")
+    private UUID registeredBy;
+
+    @Column(name = "submitted_at")
+    private Instant submittedAt;
+
+    @Column(name = "decided_by")
+    private UUID decidedBy;
+
+    @Column(name = "decided_at")
+    private Instant decidedAt;
+
+    /** Reason of a rejection, or the office's note on an approval. */
+    @Column(name = "decision_note", length = 200)
+    private String decisionNote;
+
+    public boolean isApproved() {
+        return approvalStatus == Approval.APPROVED;
+    }
+
+    /** A resident's registration the office has not approved yet (pending or rejected). */
+    public boolean isOpenRegistration() {
+        return approvalStatus == Approval.PENDING || approvalStatus == Approval.REJECTED;
+    }
 }

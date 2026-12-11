@@ -35,6 +35,7 @@ import com.mygateapp.visitors.entity.Visitor;
 import com.mygateapp.visitors.entity.VisitorEvent;
 import com.mygateapp.visitors.enums.VisitorEnums.ApprovalStatus;
 import com.mygateapp.visitors.enums.VisitorEnums.DisplayStatus;
+import com.mygateapp.visitors.enums.VisitorEnums.EntryMode;
 import com.mygateapp.visitors.enums.VisitorEnums.EventType;
 import com.mygateapp.visitors.enums.VisitorEnums.Scope;
 import com.mygateapp.visitors.enums.VisitorEnums.Source;
@@ -44,13 +45,21 @@ import com.mygateapp.visitors.repository.VisitorRepository;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.TextStyle;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
@@ -65,7 +74,9 @@ import org.springframework.web.multipart.MultipartFile;
  *
  * <pre>
  * Walk-in:     guard registers (PENDING) -> resident approves/rejects -> guard records entry -> guard records exit
- * Invitation:  resident invites (APPROVED + pass code, time window) -> guard verifies code -> entry -> exit
+ * Invitation:  resident invites (APPROVED + pass code + QR, time window) -> guard scans/verifies -> entry -> exit
+ * Multi-entry: as above, but every entry is a new visit row (passId) until the pass expires, is revoked
+ *              (cancelled) or its entries are used up; only one visit of a pass can be inside at a time
  * </pre>
  *
  * Every state change locks the visitor row, validates the transition, appends an immutable event and notifies the
@@ -76,6 +87,9 @@ public class VisitorService {
 
     static final String MASKED_PASS_CODE = "******";
     private static final DateTimeFormatter WINDOW_FORMAT = DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH);
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH);
+    /** A recurring pass covers at most this many days (a term of tuition, a course of physiotherapy). */
+    static final int MAX_RECURRING_DAYS = 90;
 
     private final VisitorRepository visitors;
     private final VisitorEventRepository events;
@@ -89,12 +103,14 @@ public class VisitorService {
     private final NotificationService notifications;
     private final RateLimiter rateLimiter;
     private final AccessService access;
+    private final VisitorPassCodec passCodec;
     private final Clock clock;
 
     public VisitorService(VisitorRepository visitors, VisitorEventRepository events, FlatRepository flats,
                           GateRepository gates, GuardRepository guards, FlatMembershipRepository flatMemberships,
                           UserRepository users, SocietyService societyService, FileService files,
-                          NotificationService notifications, RateLimiter rateLimiter, AccessService access, Clock clock) {
+                          NotificationService notifications, RateLimiter rateLimiter, AccessService access,
+                          VisitorPassCodec passCodec, Clock clock) {
         this.visitors = visitors;
         this.events = events;
         this.flats = flats;
@@ -107,6 +123,7 @@ public class VisitorService {
         this.notifications = notifications;
         this.rateLimiter = rateLimiter;
         this.access = access;
+        this.passCodec = passCodec;
         this.clock = clock;
     }
 
@@ -157,7 +174,20 @@ public class VisitorService {
         Flat flat = flats.findById(flatAccess.flatId()).orElseThrow(() -> new ApiException(ErrorCode.FLAT_NOT_FOUND));
         SocietySettings settings = societyService.settingsFor(flat.getSocietyId());
         Instant now = clock.instant();
-        validateWindow(request.validFrom(), request.validUntil(), now, settings.getMaxInviteValidityHours());
+        Set<DayOfWeek> days = request.recurrenceDays() == null ? Set.of() : request.recurrenceDays();
+        boolean recurring = !days.isEmpty();
+        EntryMode entryMode = request.entryMode() != null ? request.entryMode() : recurring ? EntryMode.MULTIPLE : EntryMode.SINGLE;
+        if (recurring) {
+            validateRecurrence(request, days, entryMode, now, societyService.requireSociety(flat.getSocietyId()).zoneId());
+        } else {
+            if (request.dailyStart() != null || request.dailyEnd() != null) {
+                throw ApiException.field("recurrenceDays", "Choose the days of a recurring pass.");
+            }
+            validateWindow(request.validFrom(), request.validUntil(), now, settings.getMaxInviteValidityHours());
+        }
+        if (entryMode == EntryMode.SINGLE && request.maxEntries() != null) {
+            throw ApiException.field("maxEntries", "Only a pass for several entries has an entry limit.");
+        }
         User actor = currentUser();
 
         Visitor visitor = new Visitor();
@@ -178,8 +208,15 @@ public class VisitorService {
         visitor.setValidFrom(request.validFrom());
         visitor.setValidUntil(request.validUntil());
         visitor.setPassCode(newPassCode(flat.getSocietyId()));
+        visitor.setEntryMode(entryMode);
+        visitor.setMaxEntries(entryMode == EntryMode.MULTIPLE ? request.maxEntries() : null);
+        visitor.setQrNonce(VisitorPassCodec.newNonce());
+        if (recurring) {
+            visitor.setRecurrence(days, request.dailyStart().truncatedTo(ChronoUnit.MINUTES),
+                    request.dailyEnd().truncatedTo(ChronoUnit.MINUTES));
+        }
         visitors.saveAndFlush(visitor);
-        record(visitor, EventType.INVITED, "Invite created", null, actor, null);
+        record(visitor, EventType.INVITED, "Invite created", passKind(visitor), actor, null);
         return toResponse(visitor, true);
     }
 
@@ -244,8 +281,9 @@ public class VisitorService {
         } else {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
+        boolean revoked = visitor.isMultipleEntryPass() && visitor.getEntriesUsed() > 0;
         visitor.setApprovalStatus(ApprovalStatus.CANCELLED);
-        record(visitor, EventType.CANCELLED, "Cancelled", null, actor, null);
+        record(visitor, EventType.CANCELLED, revoked ? "Pass revoked" : "Cancelled", null, actor, null);
         return toResponse(visitor, true);
     }
 
@@ -256,6 +294,9 @@ public class VisitorService {
         UserAccess.GuardAccess guard = access.requireOnDutyGuard(GuardPermission.VISITOR_ENTRY);
         Visitor visitor = lockInSociety(id, guard.societyId());
         Instant now = clock.instant();
+        if (visitor.isMultipleEntryPass()) {
+            return enterWithPass(visitor, guard, now);
+        }
         switch (visitor.getApprovalStatus()) {
             case REJECTED -> throw new ApiException(ErrorCode.VISITOR_REJECTED);
             case PENDING -> throw new ApiException(ErrorCode.VISITOR_PENDING_APPROVAL);
@@ -268,6 +309,9 @@ public class VisitorService {
             }
         }
         GateMovementPolicy.recordEntry(visitor.getMovement(), now, guard.gateId(), access.currentUserId(), GateMovementPolicy.VISITOR);
+        if (visitor.isPass()) {
+            visitor.setEntriesUsed(1);
+        }
         SocietyGate gate = gates.findById(guard.gateId()).orElseThrow(() -> new ApiException(ErrorCode.GUARD_NO_GATE));
         if (visitor.getGate() == null) {
             visitor.setGate(gate);
@@ -277,6 +321,49 @@ public class VisitorService {
                 visitor.getName() + " has entered", "Checked in at " + gate.getName() + ".",
                 Notification.ReferenceType.VISITOR, visitor.getId());
         return toResponse(visitor, true);
+    }
+
+    /**
+     * Entry with a multiple-entry pass: the pass is locked (concurrent scans are serialised), checked again, and the
+     * entry becomes a new visit of its own.
+     */
+    private VisitorDtos.VisitorResponse enterWithPass(Visitor pass, UserAccess.GuardAccess guard, Instant now) {
+        requireUsable(pass, now);
+        SocietyGate gate = gates.findById(guard.gateId()).orElseThrow(() -> new ApiException(ErrorCode.GUARD_NO_GATE));
+        User actor = currentUser();
+
+        Visitor visit = new Visitor();
+        visit.setSocietyId(pass.getSocietyId());
+        visit.setFlat(pass.getFlat());
+        visit.setGate(gate);
+        visit.setSource(Source.INVITATION);
+        visit.setPassId(pass.getId());
+        visit.setName(pass.getName());
+        visit.setMobile(pass.getMobile());
+        visit.setVisitorType(pass.getVisitorType());
+        visit.setPurpose(pass.getPurpose());
+        visit.setVehicleNumber(pass.getVehicleNumber());
+        visit.setGuestCount(pass.getGuestCount());
+        visit.setApprovalStatus(ApprovalStatus.APPROVED);
+        visit.setCreatedBy(pass.getCreatedBy());
+        visit.setDecidedBy(pass.getDecidedBy());
+        visit.setDecidedAt(pass.getDecidedAt());
+        visit.setRequestedAt(now);
+        visit.setValidFrom(pass.getValidFrom());
+        visit.setValidUntil(pass.getValidUntil());
+        GateMovementPolicy.recordEntry(visit.getMovement(), now, gate.getId(), actor.getId(), GateMovementPolicy.VISITOR);
+        visit.setEntriesUsed(1);
+        visitors.save(visit);
+
+        pass.setEntriesUsed(pass.getEntriesUsed() + 1);
+        String count = pass.getMaxEntries() == null ? "Entry " + pass.getEntriesUsed()
+                : "Entry " + pass.getEntriesUsed() + " of " + pass.getMaxEntries();
+        record(pass, EventType.PASS_USED, count + " at " + gate.getName(), null, actor, gate.getId());
+        record(visit, EventType.ENTERED, "Entered with a pass", count, actor, gate.getId());
+        notifications.notifyUsers(residentsOf(visit.getFlat()), visit.getSocietyId(), NotificationType.VISITOR_CHECKED_IN,
+                visit.getName() + " has entered", "Checked in at " + gate.getName() + " with your pass (" + count.toLowerCase(Locale.ENGLISH) + ").",
+                Notification.ReferenceType.VISITOR, visit.getId());
+        return toResponse(visit, true);
     }
 
     @Transactional
@@ -289,23 +376,61 @@ public class VisitorService {
         return toResponse(visitor, true);
     }
 
-    /** Guard looks up an invitation by its 6-digit code. Limited to 30 lookups per minute per guard. */
+    /**
+     * Guard offline mode (V21): an exit recorded on the gate phone while it had no network, applied when it syncs at the
+     * time it happened. Exits never let anyone in, so they are the only gate actions that can wait for the network.
+     * Returns the exit time recorded (never before the entry), or empty when the exit was already recorded (an earlier
+     * attempt from the phone may have got through, or another guard recorded it).
+     */
+    @Transactional
+    public Optional<Instant> recordOfflineExit(UUID id, Instant at, UserAccess.GuardAccess guard) {
+        Visitor visitor = lockInSociety(id, guard.societyId());
+        if (visitor.getMovement().getStatus() == MovementStatus.EXITED) {
+            return Optional.empty();
+        }
+        GateMovementPolicy.recordExit(visitor.getMovement(), at, guard.gateId(), access.currentUserId(),
+                GateMovementPolicy.VISITOR);
+        record(visitor, EventType.EXITED, "Exited the premises", "Recorded while the gate was offline", currentUser(),
+                guard.gateId(), visitor.getMovement().getExitAt());
+        return Optional.of(visitor.getMovement().getExitAt());
+    }
+
+    /**
+     * Guard checks a pass by its 6-digit code or its scanned QR code (exactly one). Limited to 30 checks per minute per
+     * guard. Only says whether the pass lets the visitor in now; {@link #recordEntry} checks everything again.
+     */
     @Transactional(readOnly = true)
-    public VisitorDtos.VisitorResponse verifyPass(String passCode) {
+    public VisitorDtos.VisitorResponse verifyPass(VisitorDtos.VerifyPassRequest request) {
+        String passCode = Strings.trimToNull(request.passCode());
+        String qrCode = Strings.trimToNull(request.qrCode());
+        if ((passCode == null) == (qrCode == null)) {
+            throw ApiException.field("passCode", "Scan the visitor's QR code or enter their 6-digit invite code.");
+        }
         UserAccess.GuardAccess guard = access.requireOnDutyGuard(GuardPermission.VISITOR_ENTRY);
         if (!rateLimiter.tryAcquire("pass-verify:" + access.currentUserId(), 30, Duration.ofMinutes(1))) {
             throw new ApiException(ErrorCode.RATE_LIMITED);
         }
-        List<Visitor> candidates = visitors.findInvitationsByPassCode(guard.societyId(), passCode.trim());
+        Instant now = clock.instant();
+        if (qrCode != null) {
+            // Another society's pass, a visit, a tampered or an unknown code: all look the same to the gate.
+            Visitor pass = passCodec.decode(qrCode)
+                    .flatMap(scanned -> visitors.findById(scanned.passId())
+                            .filter(v -> v.getSocietyId().equals(guard.societyId()) && v.isPass()
+                                    && passCodec.matches(v, scanned)))
+                    .orElseThrow(() -> new ApiException(ErrorCode.INVITE_NOT_FOUND,
+                            "This QR code is not a valid pass for this society."));
+            requireUsable(pass, now);
+            return toResponse(pass, true, false);
+        }
+        List<Visitor> candidates = visitors.findInvitationsByPassCode(guard.societyId(), passCode);
         if (candidates.isEmpty()) {
             throw new ApiException(ErrorCode.INVITE_NOT_FOUND);
         }
-        Instant now = clock.instant();
         Visitor usable = candidates.stream()
                 .filter(v -> v.getApprovalStatus() == ApprovalStatus.APPROVED && !v.getMovement().hasEntered())
                 .findFirst().orElse(null);
         if (usable != null) {
-            requireWithinWindow(usable, now);
+            requireUsable(usable, now);
             return toResponse(usable, true, true);
         }
         Visitor latest = candidates.getFirst();
@@ -342,7 +467,10 @@ public class VisitorService {
             case HISTORY -> Sort.by(Sort.Direction.DESC, "updatedAt");
             default -> Sort.by(Sort.Direction.DESC, "requestedAt");
         };
-        Specification<Visitor> spec = specification(societyId, restrictToFlats, scope, query, clock.instant());
+        // The gate's expected list shows a recurring pass only on its days, until its daily window ends.
+        ZonedDateTime gateNow = restrictToFlats == null && scope == Scope.EXPECTED
+                ? clock.instant().atZone(societyService.requireSociety(societyId).zoneId()) : null;
+        Specification<Visitor> spec = specification(societyId, restrictToFlats, scope, query, clock.instant(), gateNow);
         Page<Visitor> page = visitors.findAll(spec, Pages.of(query.page(), query.size(), sort));
         return PageResponse.of(page, v -> toResponse(v, false));
     }
@@ -446,8 +574,109 @@ public class VisitorService {
         }
     }
 
+    /**
+     * A recurring pass: several entries, a daily window that ends after it starts, dates of at most
+     * {@value #MAX_RECURRING_DAYS} days starting within 30, and at least one visit still ahead.
+     */
+    private void validateRecurrence(VisitorDtos.InviteVisitorRequest request, Set<DayOfWeek> days, EntryMode entryMode,
+                                    Instant now, ZoneId zone) {
+        if (entryMode != EntryMode.MULTIPLE) {
+            throw ApiException.field("entryMode", "A recurring pass is a pass for several entries.");
+        }
+        LocalTime start = request.dailyStart();
+        LocalTime end = request.dailyEnd();
+        if (start == null) {
+            throw ApiException.field("dailyStart", "Choose the time the visitor can come from.");
+        }
+        if (end == null) {
+            throw ApiException.field("dailyEnd", "Choose the time the visitor must come by.");
+        }
+        if (!end.truncatedTo(ChronoUnit.MINUTES).isAfter(start.truncatedTo(ChronoUnit.MINUTES))) {
+            throw ApiException.field("dailyEnd", "The end time must be after the start time.");
+        }
+        Instant from = request.validFrom();
+        Instant until = request.validUntil();
+        if (!until.isAfter(from)) {
+            throw ApiException.field(ErrorCode.INVALID_INVITE_WINDOW, "validUntil", "The end date must be after the start date.");
+        }
+        if (Duration.between(from, until).compareTo(Duration.ofDays(MAX_RECURRING_DAYS)) > 0) {
+            throw ApiException.field(ErrorCode.INVALID_INVITE_WINDOW, "validUntil",
+                    "A recurring pass can cover at most " + MAX_RECURRING_DAYS + " days.");
+        }
+        if (from.isAfter(now.plus(Duration.ofDays(30)))) {
+            throw ApiException.field(ErrorCode.INVALID_INVITE_WINDOW, "validFrom", "Invites can start at most 30 days ahead.");
+        }
+        // At least one daily window must still be ahead (or open now) inside the dates.
+        LocalDate last = until.atZone(zone).toLocalDate();
+        for (LocalDate day = from.atZone(zone).toLocalDate(); !day.isAfter(last); day = day.plusDays(1)) {
+            if (!days.contains(day.getDayOfWeek())) {
+                continue;
+            }
+            Instant slotStart = day.atTime(start).atZone(zone).toInstant();
+            Instant slotEnd = day.atTime(end).atZone(zone).toInstant();
+            if (slotEnd.isAfter(now) && slotEnd.isAfter(from) && slotStart.isBefore(until)) {
+                return;
+            }
+        }
+        throw ApiException.field(ErrorCode.INVALID_INVITE_WINDOW, "recurrenceDays",
+                "None of the chosen days and times falls between the start and end dates.");
+    }
+
+    /** "Mon, Wed, Fri, 4:00 PM to 6:00 PM". */
+    static String scheduleText(Visitor pass) {
+        String days = pass.recurrenceDaySet().stream().sorted()
+                .map(d -> d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)).collect(java.util.stream.Collectors.joining(", "));
+        return days + ", " + TIME_FORMAT.format(pass.getDailyStart()) + " to " + TIME_FORMAT.format(pass.getDailyEnd());
+    }
+
+    /**
+     * Whether a pass lets its visitor in now: not revoked or expired, inside its window, entries left and, for a
+     * multiple-entry pass, nobody inside with it (a copied QR code cannot let a second person in).
+     */
+    private void requireUsable(Visitor pass, Instant now) {
+        switch (pass.getApprovalStatus()) {
+            case CANCELLED -> throw new ApiException(ErrorCode.INVITE_CANCELLED);
+            case EXPIRED -> throw new ApiException(ErrorCode.INVITE_EXPIRED);
+            case APPROVED -> {
+            }
+            default -> throw new ApiException(ErrorCode.INVITE_NOT_FOUND);
+        }
+        if (pass.isMultipleEntryPass()) {
+            if (!visitors.findInsideWithPass(pass.getId()).isEmpty()) {
+                throw new ApiException(ErrorCode.VISITOR_ALREADY_INSIDE,
+                        "Someone with this pass is inside now. They must leave before it can be used again.");
+            }
+            Integer left = pass.entriesLeft();
+            if (left != null && left == 0) {
+                throw new ApiException(ErrorCode.INVITE_ENTRIES_USED);
+            }
+        } else if (pass.getMovement().hasEntered()) {
+            throw new ApiException(ErrorCode.INVITE_ALREADY_USED);
+        }
+        requireWithinWindow(pass, now);
+    }
+
+    private static String passKind(Visitor pass) {
+        if (pass.isRecurring()) {
+            String limit = pass.getMaxEntries() == null ? "" : ", up to " + pass.getMaxEntries() + " entries";
+            return "Recurring pass: " + scheduleText(pass) + limit;
+        }
+        if (!pass.isMultipleEntryPass()) {
+            return "One-time pass";
+        }
+        return pass.getMaxEntries() == null ? "Pass for several entries" : "Pass for up to " + pass.getMaxEntries() + " entries";
+    }
+
     private void requireWithinWindow(Visitor visitor, Instant now) {
         if (visitor.isWithinWindow(now)) {
+            if (visitor.isRecurring()) {
+                ZoneId zone = societyService.requireSociety(visitor.getSocietyId()).zoneId();
+                if (!visitor.isInSchedule(now, zone)) {
+                    // Same code as "not valid yet": older guard apps already understand it.
+                    throw new ApiException(ErrorCode.INVITE_NOT_VALID_NOW,
+                            "This pass is only valid " + scheduleText(visitor) + ".");
+                }
+            }
             return;
         }
         if (now.isAfter(visitor.getValidUntil())) {
@@ -469,6 +698,11 @@ public class VisitorService {
     }
 
     private void record(Visitor visitor, EventType type, String title, String description, User actor, UUID gateId) {
+        record(visitor, type, title, description, actor, gateId, clock.instant());
+    }
+
+    private void record(Visitor visitor, EventType type, String title, String description, User actor, UUID gateId,
+                        Instant at) {
         VisitorEvent event = new VisitorEvent();
         event.setVisitorId(visitor.getId());
         event.setSocietyId(visitor.getSocietyId());
@@ -479,7 +713,7 @@ public class VisitorService {
         event.setActorUserId(actor == null ? null : actor.getId());
         event.setActorName(actor == null ? "System" : actor.displayName());
         event.setGateId(gateId);
-        event.setOccurredAt(clock.instant());
+        event.setOccurredAt(at);
         events.save(event);
     }
 
@@ -504,7 +738,7 @@ public class VisitorService {
     }
 
     private Specification<Visitor> specification(UUID societyId, Collection<UUID> flatIds, Scope scope, ListQuery query,
-                                                 Instant now) {
+                                                 Instant now, ZonedDateTime gateNow) {
         return (root, cq, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("societyId"), societyId));
@@ -530,6 +764,14 @@ public class VisitorService {
                     predicates.add(cb.equal(movement, MovementStatus.NOT_ENTERED));
                     predicates.add(cb.or(cb.equal(root.get("source"), Source.WALK_IN),
                             cb.greaterThanOrEqualTo(root.get("validUntil"), now)));
+                    // A multiple-entry pass with every entry used is not expected any more.
+                    predicates.add(cb.or(cb.isNull(root.get("maxEntries")),
+                            cb.lessThan(root.<Integer>get("entriesUsed"), root.<Integer>get("maxEntries"))));
+                    if (gateNow != null) {
+                        predicates.add(cb.or(cb.isNull(root.get("recurrenceDays")), cb.and(
+                                cb.like(root.get("recurrenceDays"), "%" + Visitor.code(gateNow.getDayOfWeek()) + "%"),
+                                cb.greaterThanOrEqualTo(root.<LocalTime>get("dailyEnd"), gateNow.toLocalTime()))));
+                    }
                 }
                 case INSIDE -> predicates.add(cb.equal(movement, MovementStatus.INSIDE));
                 case HISTORY -> {
@@ -576,10 +818,15 @@ public class VisitorService {
      */
     private VisitorDtos.VisitorResponse toResponse(Visitor v, boolean withHistory, boolean revealPassCode) {
         String passCode = v.getPassCode();
-        if (passCode != null && !revealPassCode && !access.isResidentOf(v.getFlat().getId())
+        boolean residentOfFlat = access.isResidentOf(v.getFlat().getId());
+        if (passCode != null && !revealPassCode && !residentOfFlat
                 && !access.hasPermission(v.getSocietyId(), Permission.VISITOR_LOG_VIEW)) {
             passCode = MASKED_PASS_CODE;
         }
+        // Only the flat can show or share the QR code, and only while the pass can still be used.
+        Integer entriesLeft = v.isPass() ? v.entriesLeft() : null;
+        String qrCode = residentOfFlat && v.isPass() && v.getApprovalStatus() == ApprovalStatus.APPROVED
+                && (entriesLeft == null || entriesLeft > 0) ? passCodec.encode(v) : null;
         List<com.mygateapp.common.dto.Refs.TimelineEvent> history = withHistory
                 ? events.findByVisitorIdOrderByOccurredAtAsc(v.getId()).stream().map(VisitorEvent::toTimeline).toList()
                 : List.of();
@@ -590,6 +837,8 @@ public class VisitorService {
                 v.getDecidedBy() == null ? null : v.getDecidedBy().displayName(), v.getRejectionReason(),
                 v.getMovement().getEntryAt(), v.getMovement().getExitAt(), v.getVehicleNumber(),
                 v.getCreatedBy().displayName(), passCode, v.getValidFrom(), v.getValidUntil(), v.getGuestCount(),
-                v.getNotes(), history);
+                v.getNotes(), history, v.isPass() ? v.getEntryMode() : null, v.getMaxEntries(), v.getEntriesUsed(),
+                entriesLeft, qrCode, v.getPassId(),
+                v.isRecurring() ? v.recurrenceDaySet().stream().sorted().toList() : null, v.getDailyStart(), v.getDailyEnd());
     }
 }

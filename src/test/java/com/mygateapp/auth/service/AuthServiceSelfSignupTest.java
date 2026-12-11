@@ -48,7 +48,7 @@ class AuthServiceSelfSignupTest {
 
     private AuthService service(boolean selfSignup) {
         return new AuthService(users, memberships, jdbc, otp, mock(RefreshTokenService.class), mock(UserMeService.class),
-                mock(UserService.class), Clock.systemUTC(), selfSignup);
+                mock(UserService.class), mock(com.mygateapp.audit.service.AuthAuditService.class), Clock.systemUTC(), selfSignup);
     }
 
     private User user(UserStatus status) {

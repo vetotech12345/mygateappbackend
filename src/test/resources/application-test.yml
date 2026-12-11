@@ -5,7 +5,8 @@ app:
   otp:
     fixed-code: "123456"
     max-requests-per-mobile-per-hour: 1000
-    max-requests-per-ip-per-hour: 1000
+    # Every test signs in from the same address; the whole suite makes thousands of OTP requests an hour.
+    max-requests-per-ip-per-hour: 100000
     resend-cooldown: PT0S
   sms:
     provider: mock

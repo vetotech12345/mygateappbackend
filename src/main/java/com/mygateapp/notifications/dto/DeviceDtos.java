@@ -28,4 +28,17 @@ public final class DeviceDtos {
 
     public record UnreadCountResponse(long count) {
     }
+
+    /** Who a society broadcast goes to. STAFF = office and committee roles (dashboard users). */
+    public enum Audience { ALL, RESIDENTS, GUARDS, STAFF }
+
+    public record BroadcastRequest(
+            java.util.UUID societyId,
+            @NotNull(message = "Choose who receives the message") Audience audience,
+            @NotBlank(message = "Title is required") @Size(max = 150, message = "Title is too long") String title,
+            @NotBlank(message = "Message is required") @Size(max = 500, message = "Message is too long") String body) {
+    }
+
+    public record BroadcastResponse(int recipients) {
+    }
 }

@@ -363,6 +363,56 @@ public class ParkingPaymentService {
         return toReceipt(receipt);
     }
 
+    // ========================================================= online payment
+
+    /** What paying a pending parking payment online charges: the server-computed amount of that payment. */
+    public record OnlineCharge(UUID societyId, UUID flatId, BigDecimal amount, String currency, String description) {
+    }
+
+    /** A resident of the payment's flat starts paying a PENDING parking payment online. */
+    @Transactional(readOnly = true)
+    public OnlineCharge onlineCharge(UUID paymentId) {
+        ParkingAccess.Scope scope = access.residentScope();
+        ParkingPayment payment = payments.findById(paymentId).orElseThrow(() -> new ApiException(ErrorCode.PAYMENT_NOT_FOUND));
+        access.ensureSameSociety(payment.getSocietyId(), scope.societyId(), ErrorCode.PAYMENT_NOT_FOUND);
+        if (payment.getFlatId() == null || !scope.canSeeFlat(payment.getFlatId())) {
+            throw new ApiException(ErrorCode.PAYMENT_NOT_FOUND);
+        }
+        if (payment.getStatus() != PaymentStatus.PENDING || payment.getAmount().signum() <= 0) {
+            throw new ApiException(ErrorCode.NOTHING_TO_PAY);
+        }
+        String description = payment.getDescription() != null ? payment.getDescription()
+                : "Parking " + (payment.getVehicleNumber() == null ? "charges" : payment.getVehicleNumber());
+        return new OnlineCharge(payment.getSocietyId(), payment.getFlatId(), payment.getAmount(), payment.getCurrency(),
+                truncate(description, 200));
+    }
+
+    /**
+     * Settles a PENDING parking payment with an online payment the provider confirmed (verified server-side), like
+     * an office confirmation with method ONLINE: receipt, session/permit settlement, notification. Returns false,
+     * changing nothing, when the payment is no longer pending or the amount differs (the money then needs a refund).
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean settleOnline(UUID paymentId, BigDecimal amount, String providerPaymentId) {
+        ParkingPayment payment = payments.findByIdForUpdate(paymentId).orElse(null);
+        if (payment == null || payment.getStatus() != PaymentStatus.PENDING || payment.getAmount().compareTo(amount) != 0) {
+            return false;
+        }
+        String actorName = "Online payment";
+        payment.setMethod(PaymentMethod.ONLINE);
+        payment.setReference(truncate(providerPaymentId, 100));
+        markPaid(payment, clock.instant(), actorName);
+        save(payment);
+        event(payment, PaymentEventType.CONFIRMED, null, actorName);
+        ParkingQuote quote = payment.getQuoteId() == null ? null : quotes.findById(payment.getQuoteId()).orElse(null);
+        issueReceipt(payment, quote, actorName);
+        applySettlement(payment, payment.getAmount());
+        audit.record(payment.getSocietyId(), "PARKING_PAYMENT_CONFIRMED", "PARKING_PAYMENT", payment.getId(),
+                "Payment confirmed online", Map.of("amount", payment.getAmount().toPlainString(), "method", "ONLINE"));
+        notifyPaid(payment);
+        return true;
+    }
+
     // ============================================================== internal
 
     /** Called at exit when charges remain and the society lets the vehicle leave unpaid. */

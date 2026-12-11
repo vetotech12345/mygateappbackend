@@ -38,6 +38,8 @@ public enum Permission {
     STAFF_VIEW,
     STAFF_CREATE,
     STAFF_EDIT,
+    /** Approves or rejects domestic help registered by residents (V18); receives "to approve" notifications. */
+    STAFF_APPROVE,
 
     // Visitors, deliveries and vehicles
     VISITOR_LOG_VIEW,
@@ -106,6 +108,8 @@ public enum Permission {
     DELIVERY_DECIDE,
     DELIVERY_VIEW_OWN,
     STAFF_VIEW_OWN,
+    /** Add domestic help to own flat (the office approves people new to the society) and remove them (V18). */
+    STAFF_REGISTER_OWN,
     COMPLAINT_CREATE,
     COMPLAINT_VIEW_OWN,
     VEHICLE_REGISTER_OWN,

@@ -53,8 +53,14 @@ public record AppProperties(
             String bypassCode) {
     }
 
-    /** SMS delivery: {@code mock} (dev/test only) or {@code twilio}. */
-    public record Sms(@NotBlank String provider, String accountId, String apiKey, String senderId, String baseUrl) {
+    /**
+     * SMS delivery: {@code msg91}, {@code fast2sms}, {@code twilio}, {@code mock} (dev/test only) or {@code none}.
+     * {@code senderId} is the DLT header (MSG91/Fast2SMS) or the Twilio number / Messaging Service SID;
+     * {@code templateId} the MSG91 template id or the Fast2SMS DLT message id; {@code route} Fast2SMS's route
+     * ({@code dlt}, default, or {@code otp}). {@code baseUrl} empty = the provider's public API.
+     */
+    public record Sms(@NotBlank String provider, String accountId, String apiKey, String senderId, String baseUrl,
+                      String templateId, String route) {
     }
 
     /** Push delivery: {@code log} (dev/test) or {@code firebase}. */

@@ -99,11 +99,26 @@ app:
     bypass-enabled: ${OTP_BYPASS_ENABLED:false}
     bypass-code: ${OTP_BYPASS_CODE:}
   sms:
-    provider: ${SMS_PROVIDER:none}      # none | mock (dev/test only) | twilio
-    account-id: ${SMS_ACCOUNT_ID:}
-    api-key: ${SMS_API_KEY:}
-    sender-id: ${SMS_SENDER_ID:}
-    base-url: ${SMS_BASE_URL:https://api.twilio.com}
+    provider: ${SMS_PROVIDER:none}      # none | mock (dev/test only) | msg91 | fast2sms | twilio
+    account-id: ${SMS_ACCOUNT_ID:}      # Twilio only
+    api-key: ${SMS_API_KEY:}            # MSG91 auth key / Fast2SMS authorization key / Twilio auth token
+    sender-id: ${SMS_SENDER_ID:}        # DLT header (6 letters) / Twilio number or MG... SID
+    template-id: ${SMS_TEMPLATE_ID:}    # MSG91 template id / Fast2SMS DLT message id
+    route: ${SMS_ROUTE:dlt}             # Fast2SMS: dlt | otp
+    base-url: ${SMS_BASE_URL:}          # empty = the provider's public API
+  payments:
+    # none = online payment off (cash / UPI recorded by the office still work) | razorpay (one platform account)
+    provider: ${PAYMENT_PROVIDER:none}
+    merchant-name: ${PAYMENT_MERCHANT_NAME:SafeGate}
+    # An unpaid checkout is closed after this long (after a last check with Razorpay).
+    order-ttl: ${PAYMENT_ORDER_TTL:P2D}
+    # Live keys (rzp_live_...) are refused until merchant onboarding and society settlement are confirmed.
+    live-confirmed: ${PAYMENTS_LIVE_CONFIRMED:false}
+    razorpay:
+      key-id: ${RAZORPAY_KEY_ID:}
+      key-secret: ${RAZORPAY_KEY_SECRET:}
+      webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+      base-url: ${RAZORPAY_BASE_URL:https://api.razorpay.com}
   push:
     provider: ${PUSH_PROVIDER:log}      # log | firebase
     firebase-credentials-path: ${FIREBASE_CREDENTIALS_PATH:}

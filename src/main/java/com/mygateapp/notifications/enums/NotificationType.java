@@ -28,7 +28,9 @@ public enum NotificationType {
     /** The society office confirmed or rejected an amenity booking. */
     AMENITY_BOOKING(false),
     /** A maintenance bill was issued to the flat. */
-    MAINTENANCE_BILL(false);
+    MAINTENANCE_BILL(false),
+    /** The society office approved or rejected domestic help a resident registered (V18). */
+    DOMESTIC_HELP_UPDATE(false);
 
     /** Mandatory types are always pushed: gate entry and safety depend on them. */
     private final boolean mandatory;

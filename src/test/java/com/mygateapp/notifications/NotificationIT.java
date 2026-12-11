@@ -108,6 +108,57 @@ class NotificationIT extends IntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM user_devices WHERE token = ?", Integer.class, token)).isEqualTo(1);
     }
 
+    @Test
+    void historyShowsWhetherThePushReachedADevice() throws Exception {
+        sendOk("POST", "/api/v1/devices", Map.of("token", "fid-" + UUID.randomUUID(), "platform", "ANDROID"),
+                world.resident101Token());
+        walkIn();
+        eventually(() -> "SENT".equals(sendOkUnchecked("/api/v1/notifications", world.resident101Token())
+                .get("content").get(0).get("pushStatus").asString()));
+        JsonNode other = sendOk("GET", "/api/v1/notifications", null, world.resident101Token()).get("content").get(0);
+        assertThat(other.get("type").asString()).isEqualTo("VISITOR_APPROVAL_REQUEST");
+    }
+
+    @Test
+    void theOfficeBroadcastsToOneGroupOfItsOwnSociety() throws Exception {
+        World other = worlds().build("Other Broadcast Society");
+        JsonNode toResidents = sendOk("POST", "/api/v1/notifications/broadcast", Map.of("audience", "RESIDENTS",
+                "title", "Water cut", "body", "No water from 2 to 4 PM today."), world.adminToken());
+        assertThat(toResidents.get("recipients").asInt()).isEqualTo(2);
+        JsonNode residentInbox = sendOk("GET", "/api/v1/notifications", null, world.resident102Token());
+        assertThat(residentInbox.get("content").get(0).get("type").asString()).isEqualTo("ANNOUNCEMENT");
+        assertThat(residentInbox.get("content").get(0).get("title").asString()).isEqualTo("Water cut");
+        // Guards and the other society got nothing.
+        assertThat(sendOk("GET", "/api/v1/notifications", null, world.guardToken()).get("content").valueStream()
+                .map(n -> n.get("title").asString())).doesNotContain("Water cut");
+        assertThat(sendOk("GET", "/api/v1/notifications", null, other.resident101Token()).get("content").valueStream()
+                .map(n -> n.get("title").asString())).doesNotContain("Water cut");
+
+        JsonNode toGuards = sendOk("POST", "/api/v1/notifications/broadcast", Map.of("audience", "GUARDS",
+                "title", "Night round", "body", "Check tower A basement."), world.adminToken());
+        assertThat(toGuards.get("recipients").asInt()).isEqualTo(1);
+        assertThat(sendOk("POST", "/api/v1/notifications/broadcast", Map.of("audience", "ALL",
+                "title", "AGM", "body", "Sunday 11 AM."), world.adminToken()).get("recipients").asInt()).isEqualTo(4);
+
+        // Residents and guards cannot broadcast; nobody broadcasts into another society.
+        send("POST", "/api/v1/notifications/broadcast", Map.of("audience", "ALL", "title", "Hi", "body", "Hello"),
+                world.resident101Token()).andExpect(status().isForbidden());
+        send("POST", "/api/v1/notifications/broadcast", Map.of("societyId", other.societyId(), "audience", "ALL",
+                "title", "Hi", "body", "Hello"), world.adminToken()).andExpect(status().isForbidden());
+        send("POST", "/api/v1/notifications/broadcast", Map.of("audience", "ALL", "title", "", "body", "Hello"),
+                world.adminToken()).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE society_id = ? AND action = 'NOTIFICATION_BROADCAST'",
+                Integer.class, world.societyId())).isEqualTo(3);
+    }
+
+    private JsonNode sendOkUnchecked(String url, String token) {
+        try {
+            return sendOk("GET", url, null, token);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static void eventually(BooleanSupplier condition) throws InterruptedException {
         Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
         while (Instant.now().isBefore(deadline)) {

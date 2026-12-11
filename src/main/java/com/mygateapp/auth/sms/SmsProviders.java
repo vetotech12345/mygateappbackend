@@ -5,6 +5,7 @@ import com.mygateapp.config.AppProperties;
 import com.mygateapp.exception.ApiException;
 import com.mygateapp.exception.ErrorCode;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -13,23 +14,49 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
-/** Chooses the SMS provider from {@code app.sms.provider} (SMS_PROVIDER). */
+/**
+ * Chooses the SMS provider from {@code app.sms.provider} (SMS_PROVIDER): {@code msg91} or {@code fast2sms} (India, DLT
+ * templates), {@code twilio}, {@code mock} (dev/test only) or {@code none}. Credentials come only from the environment.
+ */
 @Configuration
 public class SmsProviders {
 
     private static final Logger log = LoggerFactory.getLogger(SmsProviders.class);
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    /** An OTP request waits for the provider, so keep the user's wait bounded. */
+    static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    static final Duration READ_TIMEOUT = Duration.ofSeconds(10);
 
     @Bean
     SmsSender smsSender(AppProperties properties) {
         AppProperties.Sms sms = properties.sms();
         return switch (sms.provider().toLowerCase()) {
+            case "msg91" -> {
+                requireSettings("SMS_PROVIDER=msg91 requires SMS_API_KEY (auth key) and SMS_TEMPLATE_ID",
+                        sms.apiKey(), sms.templateId());
+                log.info("SMS provider: MSG91 (template {})", sms.templateId());
+                yield new Msg91SmsSender(sms, restClient());
+            }
+            case "fast2sms" -> {
+                if ("otp".equalsIgnoreCase(sms.route())) {
+                    requireSettings("SMS_PROVIDER=fast2sms with SMS_ROUTE=otp requires SMS_API_KEY", sms.apiKey());
+                } else {
+                    requireSettings("SMS_PROVIDER=fast2sms requires SMS_API_KEY, SMS_SENDER_ID (DLT header) and "
+                            + "SMS_TEMPLATE_ID (DLT message id), or SMS_ROUTE=otp", sms.apiKey(), sms.senderId(), sms.templateId());
+                }
+                log.info("SMS provider: Fast2SMS (route {})", "otp".equalsIgnoreCase(sms.route()) ? "otp" : "dlt");
+                yield new Fast2SmsSender(sms, restClient());
+            }
             case "mock" -> {
                 log.warn("SMS provider: MOCK (development only). OTPs are not delivered; use the configured fixed OTP.");
                 yield new MockSmsSender();
@@ -39,7 +66,7 @@ public class SmsProviders {
                         || !StringUtils.hasText(sms.senderId())) {
                     throw new IllegalStateException("SMS_PROVIDER=twilio requires SMS_ACCOUNT_ID, SMS_API_KEY and SMS_SENDER_ID");
                 }
-                yield new TwilioSmsSender(sms, RestClient.builder());
+                yield new TwilioSmsSender(sms, restClient());
             }
             case "none" -> {
                 log.error("No SMS provider configured (SMS_PROVIDER=none): OTP login will fail until one is configured.");
@@ -47,6 +74,63 @@ public class SmsProviders {
             }
             default -> throw new IllegalStateException("Unknown SMS_PROVIDER: " + sms.provider());
         };
+    }
+
+    private static void requireSettings(String message, String... values) {
+        for (String value : values) {
+            if (!StringUtils.hasText(value)) {
+                throw new IllegalStateException(message);
+            }
+        }
+    }
+
+    /** RestClient with bounded connect/read timeouts (the JDK default waits forever). */
+    static RestClient.Builder restClient() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(CONNECT_TIMEOUT);
+        factory.setReadTimeout(READ_TIMEOUT);
+        return RestClient.builder().requestFactory(factory);
+    }
+
+    static String baseUrlOr(AppProperties.Sms sms, String defaultUrl) {
+        return StringUtils.hasText(sms.baseUrl()) ? sms.baseUrl() : defaultUrl;
+    }
+
+    /** A top-level field of a JSON body as text, or null when the body is not JSON or lacks it. */
+    static String jsonField(String body, String field) {
+        if (!StringUtils.hasText(body)) {
+            return null;
+        }
+        try {
+            JsonNode node = JSON.readTree(body);
+            JsonNode value = node == null ? null : node.get(field);
+            if (value == null || value.isNull()) {
+                return null;
+            }
+            return value.isValueNode() ? value.asString() : value.toString();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static final Pattern LONG_DIGITS = Pattern.compile("\\+?\\d{7,}");
+
+    /**
+     * "{codeField} {code}: {message}" of a provider answer, for the log. Every run of 7+ digits (phone numbers, codes)
+     * is masked down to its last 4 digits; capped at 300 characters.
+     */
+    static String describe(String body, String codeField, String messageField) {
+        if (!StringUtils.hasText(body)) {
+            return "(empty response)";
+        }
+        String code = jsonField(body, codeField);
+        String message = jsonField(body, messageField);
+        String text = (code != null ? codeField + " " + code : "no " + codeField) + (message != null ? ": " + message : "");
+        text = LONG_DIGITS.matcher(text).replaceAll(m -> {
+            String d = m.group();
+            return Matcher.quoteReplacement("*".repeat(Math.max(0, d.length() - 4)) + d.substring(d.length() - 4));
+        });
+        return text.length() > 300 ? text.substring(0, 300) : text;
     }
 
     /** DEVELOPMENT ONLY. Pretends to send; the code is NOT logged. Rejected in the prod profile. */
@@ -88,7 +172,7 @@ public class SmsProviders {
             String credentials = Base64.getEncoder().encodeToString(
                     (config.accountId() + ":" + config.apiKey()).getBytes(StandardCharsets.UTF_8));
             this.client = builder
-                    .baseUrl(config.baseUrl())
+                    .baseUrl(baseUrlOr(config, "https://api.twilio.com"))
                     .defaultHeader("Authorization", "Basic " + credentials)
                     .build();
         }

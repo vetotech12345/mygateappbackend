@@ -472,3 +472,70 @@ of the API needs a body limit of at least that much for `POST /onboarding/flat-r
 
 Not done: showing the new request fields and documents in the admin panel, a per-society switch for self sign-up,
 letting the flat's owner approve a tenant or family request, and switching between several approved flats in the app.
+
+---
+
+## 15. Part 1: production launch features (V17-V22, added 2026-12-11)
+
+Full request and response shapes: `BACKEND_API_CONTRACT.md`. Flutter endpoint constants are in
+`lib/core/network/api_endpoints.dart`. Every feature below was built on both sides together. Each has backend tests
+(`*IT`) and Flutter unit and widget tests. The ones marked "live" are also covered by the app's live contract tests
+(`test/live/core_live_api_test.dart`) against a running backend.
+
+### 15.1 OTP sign-in (feature 1) and authentication audit (feature 5)
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| Login, OTP, resend timer, session refresh, logout (`features/auth`) | `/auth/request-otp`, `/auth/verify-otp`, `/auth/refresh`, `/auth/logout` (unchanged) | SMS now via MSG91 / Fast2SMS (DLT) or Twilio, chosen by `SMS_PROVIDER`. Error messages are localized; `OTP_LOCKED`, `OTP_EXPIRED`, `OTP_RATE_LIMITED` map to their own messages. |
+| Every request (`core/network/api_client.dart`) | headers `X-App-Version`, `X-Device-Platform` | Written with sign-in events in the audit log (`entityType=AUTH`). The debug log never prints request bodies (they carry OTPs and refresh tokens). |
+
+### 15.2 Push notifications (feature 2)
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| Device registration (`shared/services/push`, `features/notifications`) | `POST /devices`, `DELETE /devices/{idOrToken}` (unchanged) | Registered after sign-in, removed at sign-out. Push only with `--dart-define=ENABLE_PUSH=true` and `google-services.json`. |
+| Notification list and deep links (`notification_routing.dart`) | `GET /notifications`, unread count, mark read | New type `DOMESTIC_HELP_UPDATE` opens the resident's domestic help. `pushStatus` is for the office; the app ignores it. |
+| Office broadcast | `POST /notifications/broadcast` | Dashboard only (not built yet, see `REACT_ADMIN_PENDING_TASKS.md`). Arrives in the app as `ANNOUNCEMENT`. |
+
+### 15.3 Online payments, Razorpay (feature 3, V17)
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| "Pay now" on a bill (`billing/.../bill_detail_screen.dart`) and on pending parking payments (`parking/.../paid_parking_screen.dart`, `permits_screen.dart`, `payment_receipt_screen.dart`) via `payments/presentation/pay_online.dart` | `GET /payments/online/availability`, `POST /payments/online/orders` | The button shows only when `available`. The amount comes from the server. |
+| Razorpay Checkout (`payments/data/razorpay_checkout_launcher.dart`, package `razorpay_flutter`) | `POST /payments/online/orders/{id}/verify`, `.../cancel` | Success hands the three Checkout values to `verify`; closing or a failure calls `cancel`. The app never decides that a payment succeeded. |
+| Result screen (`/resident/payments/{id}`, `payment_result_screen.dart`) | `GET /payments/online/orders/{id}?refresh=true` | Shows paid, failed, cancelled or "confirming" (polls `refresh=true`). |
+| Transaction history (`/resident/payments`, `online_payments_screen.dart`) | `GET /payments/online/orders` | The resident's own payments. |
+
+### 15.4 Domestic help registration (feature 4, V18), live
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| My domestic help list (`features/domestic_help`) | `GET /domestic-staff/mine` | Shows `approvalStatus`: waiting, approved, or rejected with the reason. |
+| Add help (`/resident/staff/add`, `staff_registration_screen.dart`) | `POST /domestic-staff/registrations`, photo `POST /domestic-staff/{id}/photo` | Categories include cleaner, babysitter, caretaker. The outcome `SUBMITTED` / `LINKED` / `LINKED_PENDING` / `ALREADY_ADDED` is shown as a message. |
+| Correct or resubmit (`/resident/staff/{id}/edit`) | `PUT /domestic-staff/registrations/{id}` | Pending or rejected registrations only. |
+| Remove from my flat | `DELETE /domestic-staff/{id}/flats/{flatId}` | |
+| Attendance history | `GET /domestic-staff/{id}/attendance` (unchanged) | |
+
+### 15.5 QR visitor passes (feature 6, V19) and recurring invitations (feature 7, V20), live
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| Invite form (`invite_visitor_screen.dart`): one-time, several entries (with a limit) or recurring (weekdays, daily window, date range) | `POST /visitor-invitations` with `entryMode`, `maxEntries`, `recurrenceDays`, `dailyStart`, `dailyEnd` | The form offers only values the server accepts: 2, 3, 5 or 10 entries or no limit; recurring for 1, 2, 4, 8 or 12 weeks starting within 30 days; a daily window within one day. |
+| Pass card (`invite_code_card.dart`): QR (`qr_flutter`), 6-digit code, validity, entries left; share as a QR image with a message (`share_plus`) | `qrCode`, `passCode`, `entriesLeft`, `recurrenceDays` in the visitor response | Cancel = revoke (`POST /visitors/{id}/cancel`). |
+| Guard scanner (`/guard/scan-pass`, `scan_pass_screen.dart`, `camera_pass_scanner.dart`, `mobile_scanner`) | `POST /visitors/verify-pass` `{ "qrCode": … }` | Camera permission denied → explanation and a button to type the code instead (`verify_pass_screen.dart`, `{ "passCode": … }`). Valid, expired, not-yet-valid, revoked, used up and invalid states each have their own screen. |
+| Entry and exit confirmation | `POST /visitors/{id}/entry`, `/exit` | For a multiple-entry pass the entry returns a new visit (`passId`); the exit is recorded on that visit. |
+
+### 15.6 Guard offline mode (feature 8, V21), live
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| Visitor, delivery and staff exits when the network is down (`runOrSaveOffline` in `visitor_providers.dart`, `delivery_providers.dart`, `domestic_help_providers.dart`) | `POST /gate/offline-actions` | Only exits are saved (`SavedOfflineException` tells the guard it was saved). Entries, pass checks and approvals always need the server. |
+| Pending strip on the guard home (`gate_sync/presentation/gate_sync_strip.dart`) | same | Queue per user and society in local storage (`gate_sync.v1.`), survives restarts. Sent on reconnect, at start, every minute on a device and on "Send now"; batches of 100; refused exits are listed with the server's reason. |
+| Office view | `GET /gate/offline-actions` | Dashboard only (not built yet). |
+
+### 15.7 Hindi and English (feature 9) and production security (feature 10)
+
+No API changes for Hindi: the app sends nothing language-specific, and server texts stay English
+(`mygateapp/docs/LOCALIZATION.md`). Security, Flutter side: a production build without an `https://` `API_BASE_URL`
+stops at a "Build configuration error" screen (`lib/app/misconfigured_build_app.dart`). Android backup and
+phone-to-phone transfer of app data are off (`android:allowBackup="false"`, `res/xml/data_extraction_rules.xml`).

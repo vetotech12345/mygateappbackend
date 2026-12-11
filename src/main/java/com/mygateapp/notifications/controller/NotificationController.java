@@ -62,6 +62,14 @@ public class NotificationController {
         notificationService.markAllRead();
     }
 
+    @PostMapping("/notifications/broadcast")
+    @Operation(summary = "Society office: push one announcement to all residents, guards, office staff or everyone",
+            description = "Needs NOTICE_PUBLISH. Returns how many people it was sent to (each gets an in-app notification; "
+                    + "push only reaches registered devices).")
+    public DeviceDtos.BroadcastResponse broadcast(@Valid @RequestBody DeviceDtos.BroadcastRequest request) {
+        return notificationService.broadcast(request);
+    }
+
     @PostMapping("/notifications/test")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "Send a test push to the caller's devices (\"Not getting notifications? Test now\")")

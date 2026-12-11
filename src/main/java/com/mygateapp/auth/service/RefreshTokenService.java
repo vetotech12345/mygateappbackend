@@ -1,5 +1,7 @@
 package com.mygateapp.auth.service;
 
+import com.mygateapp.audit.service.AuthAuditService;
+import com.mygateapp.audit.service.AuthAuditService.Event;
 import com.mygateapp.auth.entity.RefreshSession;
 import com.mygateapp.auth.repository.RefreshSessionRepository;
 import com.mygateapp.common.Hashing;
@@ -11,6 +13,7 @@ import com.mygateapp.users.entity.User;
 import com.mygateapp.users.repository.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -34,14 +37,16 @@ public class RefreshTokenService {
     private final RefreshSessionRepository sessions;
     private final UserRepository users;
     private final AccessTokenService accessTokens;
+    private final AuthAuditService authAudit;
     private final AppProperties.Jwt config;
     private final Clock clock;
 
     public RefreshTokenService(RefreshSessionRepository sessions, UserRepository users, AccessTokenService accessTokens,
-                               AppProperties properties, Clock clock) {
+                               AuthAuditService authAudit, AppProperties properties, Clock clock) {
         this.sessions = sessions;
         this.users = users;
         this.accessTokens = accessTokens;
+        this.authAudit = authAudit;
         this.config = properties.jwt();
         this.clock = clock;
     }
@@ -75,18 +80,25 @@ public class RefreshTokenService {
                     stolen.setRevokedReason("REFRESH_TOKEN_REUSED");
                     log.warn("Refresh token reuse detected; session {} revoked", stolen.getId());
                 }
+                authAudit.record(Event.TOKEN_REUSE_DETECTED, stolen.getUserId(), null, ErrorCode.REFRESH_TOKEN_REUSED.name(),
+                        Map.of("sessionId", stolen.getId()));
                 throw new ApiException(ErrorCode.REFRESH_TOKEN_REUSED);
             });
             throw new ApiException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
         RefreshSession session = current.get();
         if (!session.isUsable(now)) {
+            if (session.getRevokedAt() == null && !session.getExpiresAt().isAfter(now)) {
+                authAudit.record(Event.SESSION_EXPIRED, session.getUserId(), null, null, Map.of("sessionId", session.getId()));
+            }
             throw new ApiException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
         User user = users.findById(session.getUserId()).orElseThrow(() -> new ApiException(ErrorCode.INVALID_REFRESH_TOKEN));
         if (!user.isActive()) {
             session.setRevokedAt(now);
             session.setRevokedReason("USER_INACTIVE");
+            authAudit.record(Event.SESSION_REVOKED, user.getId(), null, ErrorCode.USER_INACTIVE.name(),
+                    Map.of("sessionId", session.getId()));
             throw new ApiException(ErrorCode.USER_INACTIVE);
         }
         String newToken = Hashing.randomToken(32);
@@ -100,6 +112,7 @@ public class RefreshTokenService {
         if (userAgent != null) {
             session.setUserAgent(truncate(userAgent));
         }
+        authAudit.record(Event.TOKEN_REFRESHED, session.getUserId(), null, null, Map.of("sessionId", session.getId()));
         return tokens(session, newToken);
     }
 
@@ -110,6 +123,7 @@ public class RefreshTokenService {
             if (session.getRevokedAt() == null) {
                 session.setRevokedAt(clock.instant());
                 session.setRevokedReason("LOGOUT");
+                authAudit.record(Event.LOGOUT, session.getUserId(), null, null, Map.of("sessionId", session.getId()));
             }
         });
     }

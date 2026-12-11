@@ -37,4 +37,11 @@ public class StaffFlatAssignment extends IdentifiedEntity {
 
     @Column(name = "ended_at")
     private Instant endedAt;
+
+    /** Who linked the person to the flat: an office user or a resident of the flat (null before V18). */
+    @Column(name = "assigned_by")
+    private UUID assignedBy;
+
+    @Column(name = "ended_by")
+    private UUID endedBy;
 }

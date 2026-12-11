@@ -35,6 +35,13 @@ public interface VisitorRepository extends JpaRepository<Visitor, UUID>, JpaSpec
             """)
     boolean activePassCodeExists(@Param("societyId") UUID societyId, @Param("passCode") String passCode);
 
+    /** The visit made with a multiple-entry pass that is inside now, if any (at most one). */
+    @Query("""
+            SELECT v FROM Visitor v
+            WHERE v.passId = :passId AND v.movement.status = com.mygateapp.common.gate.MovementStatus.INSIDE
+            """)
+    List<Visitor> findInsideWithPass(@Param("passId") UUID passId);
+
     /** Invitations whose window has ended without entry. */
     @Query("""
             SELECT v.id FROM Visitor v
