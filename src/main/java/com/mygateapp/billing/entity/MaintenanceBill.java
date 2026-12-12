@@ -46,6 +46,9 @@ public class MaintenanceBill extends VersionedEntity {
         }
     }
 
+    /** CHARGE: issued by the office. LATE_FEE: added by the late fee job (V23), after the charges. */
+    public enum LineKind { CHARGE, LATE_FEE }
+
     @Embeddable
     @Getter
     @Setter
@@ -58,9 +61,24 @@ public class MaintenanceBill extends VersionedEntity {
         @Column(name = "amount", nullable = false, precision = 12, scale = 2)
         private BigDecimal amount;
 
+        @Enumerated(EnumType.STRING)
+        @Column(name = "kind", nullable = false, length = 10)
+        private LineKind kind = LineKind.CHARGE;
+
+        /** The late fee this line charges (kind LATE_FEE only). */
+        @Column(name = "late_fee_id")
+        private UUID lateFeeId;
+
         public Line(String label, BigDecimal amount) {
             this.label = label;
             this.amount = amount;
+        }
+
+        public static Line lateFee(String label, BigDecimal amount, UUID lateFeeId) {
+            Line line = new Line(label, amount);
+            line.kind = LineKind.LATE_FEE;
+            line.lateFeeId = lateFeeId;
+            return line;
         }
     }
 
@@ -113,8 +131,24 @@ public class MaintenanceBill extends VersionedEntity {
     @OrderBy("paidAt ASC")
     private List<BillPayment> payments = new ArrayList<>();
 
+    /** Late fees charged to the bill (V23), waived ones included. Saved through {@code BillLateFeeRepository}. */
+    @OneToMany(mappedBy = "bill")
+    @OrderBy("chargeNo ASC")
+    private List<BillLateFee> lateFees = new ArrayList<>();
+
     public BigDecimal balance() {
         return total.subtract(paid);
+    }
+
+    /** What the office charged, late fees excluded. */
+    public BigDecimal chargesTotal() {
+        return lines.stream().filter(l -> l.getKind() == LineKind.CHARGE).map(Line::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** The part of the charges not paid yet (payments count towards the charges before late fees). */
+    public BigDecimal unpaidCharges() {
+        return chargesTotal().subtract(paid).max(BigDecimal.ZERO);
     }
 
     /** Adds a saved payment and moves the bill to PARTIALLY_PAID or PAID. */
@@ -122,5 +156,21 @@ public class MaintenanceBill extends VersionedEntity {
         payments.add(payment);
         paid = paid.add(payment.getAmount());
         status = paid.compareTo(total) >= 0 ? Status.PAID : Status.PARTIALLY_PAID;
+    }
+
+    /** Adds a saved late fee: a LATE_FEE line, and the total grows (an unsettled bill stays unsettled). */
+    public void addLateFee(BillLateFee fee, String label) {
+        lateFees.add(fee);
+        lines.add(Line.lateFee(label, fee.getAmount(), fee.getId()));
+        total = total.add(fee.getAmount());
+    }
+
+    /** Takes a waived late fee off the bill: its line goes, the total shrinks, and the bill may now be paid. */
+    public void removeLateFee(BillLateFee fee) {
+        lines.removeIf(l -> l.getKind() == LineKind.LATE_FEE && java.util.Objects.equals(l.getLateFeeId(), fee.getId()));
+        total = total.subtract(fee.getAmount());
+        if (status != Status.WAIVED) {
+            status = paid.compareTo(total) >= 0 ? Status.PAID : paid.signum() > 0 ? Status.PARTIALLY_PAID : Status.UNPAID;
+        }
     }
 }

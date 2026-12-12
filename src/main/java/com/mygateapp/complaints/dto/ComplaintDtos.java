@@ -2,6 +2,7 @@ package com.mygateapp.complaints.dto;
 
 import com.mygateapp.common.dto.Refs;
 import com.mygateapp.complaints.entity.Complaint;
+import com.mygateapp.complaints.entity.ComplaintComment;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -42,7 +43,12 @@ public final class ComplaintDtos {
                                  @Schema(description = "Admin-only note hidden from residents") Boolean internal) {
     }
 
-    public record CommentResponse(UUID id, String authorName, String body, boolean internal, Instant createdAt) {
+    /** A message of the complaint's conversation (also served, with more detail, by the chat API since V24). */
+    public record CommentResponse(UUID id, String authorName, String body, boolean internal, Instant createdAt,
+                                  @Schema(description = "Its number in the conversation (V24)") int number,
+                                  @Schema(description = "Written for the flat or for the office (V24)") ComplaintComment.Side side,
+                                  @Schema(description = "Images and PDFs sent with it (V24)")
+                                  List<ComplaintChatDtos.AttachmentResponse> attachments) {
     }
 
     /** Matches the Flutter {@code ComplaintDto}. */
@@ -63,6 +69,7 @@ public final class ComplaintDtos {
             Instant resolvedAt,
             Instant closedAt,
             List<Refs.TimelineEvent> history,
-            List<CommentResponse> comments) {
+            List<CommentResponse> comments,
+            @Schema(description = "Chat messages the caller has not read yet (V24)") int unreadMessages) {
     }
 }

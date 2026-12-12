@@ -22,6 +22,7 @@ import com.mygateapp.guards.repository.GuardRepository;
 import com.mygateapp.notifications.entity.Notification;
 import com.mygateapp.notifications.enums.NotificationType;
 import com.mygateapp.notifications.service.NotificationService;
+import com.mygateapp.parcels.service.ParcelService;
 import com.mygateapp.residents.repository.FlatMembershipRepository;
 import com.mygateapp.security.AccessService;
 import com.mygateapp.security.GuardPermission;
@@ -65,6 +66,7 @@ public class DeliveryService {
     private final UserRepository users;
     private final SocietyService societyService;
     private final NotificationService notifications;
+    private final ParcelService parcels;
     private final AccessService access;
     private final JdbcTemplate jdbc;
     private final Clock clock;
@@ -72,7 +74,7 @@ public class DeliveryService {
     public DeliveryService(DeliveryRepository deliveries, DeliveryEventRepository events, FlatRepository flats,
                            GateRepository gates, GuardRepository guards, FlatMembershipRepository flatMemberships,
                            UserRepository users, SocietyService societyService, NotificationService notifications,
-                           AccessService access, JdbcTemplate jdbc, Clock clock) {
+                           ParcelService parcels, AccessService access, JdbcTemplate jdbc, Clock clock) {
         this.deliveries = deliveries;
         this.events = events;
         this.flats = flats;
@@ -82,6 +84,7 @@ public class DeliveryService {
         this.users = users;
         this.societyService = societyService;
         this.notifications = notifications;
+        this.parcels = parcels;
         this.access = access;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -155,6 +158,9 @@ public class DeliveryService {
             case LEAVE_AT_GATE -> "Resident asked to leave it at the gate";
         };
         record(delivery, decision.name(), title, null, actor, null);
+        if (decision == Decision.LEAVE_AT_GATE) {
+            parcels.keepFromDelivery(delivery);
+        }
         String body = switch (decision) {
             case APPROVE -> "Approved. The agent can go up.";
             case REJECT -> "Rejected. Do not allow entry.";

@@ -30,7 +30,9 @@ public enum NotificationType {
     /** A maintenance bill was issued to the flat. */
     MAINTENANCE_BILL(false),
     /** The society office approved or rejected domestic help a resident registered (V18). */
-    DOMESTIC_HELP_UPDATE(false);
+    DOMESTIC_HELP_UPDATE(false),
+    /** A parcel for the flat is at the security desk, was collected or was returned to the courier (V26). */
+    PARCEL_UPDATE(false);
 
     /** Mandatory types are always pushed: gate entry and safety depend on them. */
     private final boolean mandatory;

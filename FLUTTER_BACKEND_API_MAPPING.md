@@ -539,3 +539,69 @@ No API changes for Hindi: the app sends nothing language-specific, and server te
 (`mygateapp/docs/LOCALIZATION.md`). Security, Flutter side: a production build without an `https://` `API_BASE_URL`
 stops at a "Build configuration error" screen (`lib/app/misconfigured_build_app.dart`). Android backup and
 phone-to-phone transfer of app data are off (`android:allowBackup="false"`, `res/xml/data_extraction_rules.xml`).
+
+## 16. Part 2: advanced maintenance billing (§18, V23, added 2026-12-11), live
+
+Full request and response shapes: `BACKEND_API_CONTRACT.md` section 10. Built on both sides together; backend tests
+`AdvancedBillingIT`, `LateFeeScheduleTest`, `BillReceiptPdfTest` (plus `PermissionMatrixIT`, `RbacCatalogIT`,
+`OnlinePaymentIT`); Flutter tests `test/unit/bill_late_fees_and_receipts_test.dart`,
+`test/widget/bill_receipts_flow_test.dart` and the live test "the coming late fee, the receipt as JSON and PDF, and
+the payment history" in `test/live/amenity_billing_live_api_test.dart`.
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| Bill detail (`billing/.../bill_detail_screen.dart`): late fee lines in red, a "Late fees" section (added or waived, with the % and the amount it was taken of), a banner "Pay by … to avoid a late fee of …" | `GET /maintenance-bills/{id}` → `lines[].kind`, `lateFees[]`, `upcomingLateFee` | The app does no late fee arithmetic: amounts and days come from the server. Older servers send none of these fields; the bill then reads as before. |
+| Bills screen summary (`bills_screen.dart`) | `GET /maintenance-bills/summary` → `overdueAmount`, `lateFees` | "2 bills overdue · ₹x overdue" and "Includes ₹y in late fees". |
+| Receipt button on each payment of a bill; payment history (`/resident/bill-payments`, `bill_payments_screen.dart`, from the receipt icon on the bills screen) | `GET /maintenance-bills/payments` | Newest first, paged; each opens its receipt. |
+| Receipt screen (`/resident/bill-receipts/{id}`, `bill_receipt_screen.dart`) | `GET /maintenance-bills/receipts/{id}` | Society, flat, bill, method and reference, payer (online) or the office user, balance after the payment. |
+| Download PDF and Share (`receipt_files.dart`) | `GET /maintenance-bills/receipts/{id}/pdf` via `ApiClient.getBytes` | The server draws the PDF. "Download" opens the phone's Save dialog (`file_picker` `saveFile`: Downloads, Drive…), "Share" the share sheet (`share_plus`). The app stores nothing itself. Error bodies of the byte download are decoded as JSON, so error codes still reach the app. |
+| Reminders and late fee notices | `MAINTENANCE_BILL` notifications | Open the bill, like the other bill notifications. Titles and bodies come from the server (English). |
+
+Office-only (no Flutter screens; dashboard work listed in `REACT_ADMIN_PENDING_TASKS.md`): `GET/PUT
+/maintenance-bills/settings`, `POST /maintenance-bills/late-fees/{id}/waive`, `GET /maintenance-bills/dues`,
+`GET /maintenance-bills/reconciliation`.
+
+## 17. Part 2: complaint help-desk chat (§17, V24, added 2026-12-11), live
+
+Full request and response shapes: `BACKEND_API_CONTRACT.md` section 11; the app's side:
+`mygateapp/docs/COMPLAINT_CHAT_API.md`. Built on both sides together; backend tests `ComplaintChatIT`,
+`ComplaintChatMigrationIT`, `ComplaintChatPreviewTest` (plus `PermissionMatrixIT`, `CrossSocietyIsolationIT`,
+`ApplicationStartupIT`); Flutter tests `test/unit/complaint_chat_test.dart`, `test/widget/complaint_chat_flows_test.dart`,
+the chat screens in `test/widget/resident_hindi_layout_test.dart` and the live test
+`test/live/complaint_chat_live_api_test.dart`.
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| Chat screen (`/resident/complaints/{id}/chat`, `complaint_chat_screen.dart`): newest 30 messages, "Show earlier messages", day labels, a "New messages" line, ✓ sent / ✓✓ seen by the office | `GET /complaints/{id}/messages` (no cursor, then `before=<oldest number>`) | Residents never see internal notes, so numbers can skip. `read.office` gives the ✓✓. |
+| New messages while the chat is open | `GET /complaints/{id}/messages?after=<newest number>` | Every 5 s while the app is in front, on a push and on reconnect; nothing in the background. |
+| Message box: text (≤ 1000), up to 3 photos (camera or gallery) or PDFs, 5 MB each; "Sending…", "Not sent" with Retry and Remove | `POST /complaints/{id}/messages` as JSON, or multipart (`data` + `files`) | A new `clientId` per message; Retry sends the same one, so the server stores the message once. 409 `COMPLAINT_CLOSED`, 400, 403, 413 and 415 messages are shown as the server words them. |
+| Read marks | `POST /complaints/{id}/messages/read` with `{ upTo }` | Sent when the chat shows messages newer than the read mark and the app is in front. |
+| Unread counts: a chat pill on each complaint, a row on the complaint, a banner on My complaints | `GET /complaints` and `/complaints/{id}` → `unreadMessages`; `GET /complaints/unread` | Cleared in the list and the complaint once the chat is read. |
+| Closed complaint | `canSend: false`, `status: CLOSED` in the chat page | The message box gives way to "This complaint is closed…" and a "Raise a complaint" button. |
+| Notification taps | `COMPLAINT_UPDATE` with `referenceType: COMPLAINT_CHAT` | Opens the chat (`notification_routing.dart`). |
+
+Office-only (no Flutter screens; dashboard work listed in `REACT_ADMIN_PENDING_TASKS.md`): replying and internal
+notes (`internal: true`), the office's unread counts and read marks, and the new `number`, `side` and `attachments`
+fields of `comments[]`.
+
+## 18. Part 2: parcel handover (§22, V26, added 2026-12-12), live
+
+Full request and response shapes: `BACKEND_API_CONTRACT.md` section 12; the app's side: `mygateapp/docs/API_INTEGRATION.md`
+"Parcels". Built on both sides together; backend tests `ParcelIT`, `ParcelCodesTest` (plus `PermissionMatrixIT`,
+`CrossSocietyIsolationIT`, `ApplicationStartupIT`, `DemoDataPurgeIT`); Flutter tests `test/unit/parcel_rules_test.dart`,
+`test/widget/parcel_flows_test.dart`, the parcel screens in `test/widget/resident_hindi_layout_test.dart` and
+`test/widget/guard_accessibility_test.dart`, and the live test `test/live/parcel_live_api_test.dart`.
+
+| Flutter feature | Endpoints | Notes |
+| --- | --- | --- |
+| Resident: "Parcels" in Services (`/resident/parcels`), at the desk / history, the code on each waiting card | `GET /parcels?scope=PENDING\|HISTORY` | Waiting parcels refresh every 10 s while open. |
+| Resident: home card "1 parcel at the security desk" (red when a code is blocked) | `GET /parcels?scope=PENDING&size=100` | Opens the parcel when there is one, else the list. |
+| Resident: parcel screen (`/resident/parcels/{id}`) with the big code, where to show it, history; "Get a new code" (confirm) and the blocked banner | `GET /parcels/{id}`, `POST /parcels/{id}/new-code` | The code is only in the API response for the flat's residents, never in notifications. |
+| Delivery left at the gate: "Show collection code" (resident) / "Open parcel" (guard) on the delivery | the waiting list, matched on `deliveryId` | Falls back to the parcel list once it is no longer waiting. |
+| Guard: "Parcels" tile ("3 at the desk"), list with search (`/guard/parcels`) | `GET /parcels?scope=…&q=` | Codes are never shown to guards. |
+| Guard: "Receive parcel" (`/guard/parcels/new`): flat, courier (chips from reference data or typed), packages, description | `POST /parcels` with an `Idempotency-Key` per form | Server field errors show on the fields. |
+| Guard: parcel screen: "Hand over" sheet (6-digit code, optional "collected by"), "Return" with a reason | `POST /parcels/{id}/handover`, `POST /parcels/{id}/return` | A wrong code stays in the sheet with the server's message ("Wrong code. 4 tries left."); blocked or closed parcels close the sheet with the message. No handover button while the code is blocked or the parcel is in a locker. |
+| Notification taps | `PARCEL_UPDATE`, `referenceType: PARCEL` | Opens the parcel (`notification_routing.dart`); new preference "Parcels at the desk". |
+
+Office-only (no Flutter screens; dashboard work in `REACT_ADMIN_PENDING_TASKS.md` §10): the society's parcel log.
+Lockers have no API yet (only the server interface `ParcelLockerGateway`); the app already shows locker parcels.

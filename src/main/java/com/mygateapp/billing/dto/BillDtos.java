@@ -1,5 +1,6 @@
 package com.mygateapp.billing.dto;
 
+import com.mygateapp.billing.entity.BillLateFee;
 import com.mygateapp.billing.entity.BillPayment;
 import com.mygateapp.billing.entity.MaintenanceBill;
 import com.mygateapp.common.dto.Refs;
@@ -26,10 +27,37 @@ public final class BillDtos {
     /** DUE: not settled, oldest due date first. PAID: paid or waived, newest period first. */
     public enum BillScope { DUE, PAID }
 
-    public record BillLine(String label, Money amount) {
+    /** kind (V23): CHARGE, issued by the office, or LATE_FEE, added for paying late (see {@code lateFees}). */
+    public record BillLine(String label, Money amount, MaintenanceBill.LineKind kind) {
     }
 
-    public record PaymentResponse(UUID id, Money amount, Instant paidAt, BillPayment.Method method, String reference) {
+    /** receiptId / receiptNumber (V23): the payment's receipt, also as a PDF. */
+    public record PaymentResponse(UUID id, Money amount, Instant paidAt, BillPayment.Method method, String reference,
+                                  UUID receiptId, String receiptNumber) {
+    }
+
+    /**
+     * A late fee charged to the bill (V23). percent and base: for a percentage policy, the rate and the unpaid charges
+     * it was applied to (null for a flat fee). WAIVED fees are no longer part of the bill total.
+     */
+    public record LateFeeResponse(
+            UUID id,
+            int chargeNo,
+            @Schema(example = "2026-11-21") LocalDate chargedOn,
+            Money amount,
+            @Schema(example = "2.00") String percent,
+            Money base,
+            BillLateFee.Status status,
+            Instant waivedAt,
+            String waiveNote) {
+    }
+
+    /** The late fee the bill gets on {@code chargeOn} if it is still unpaid (V23). */
+    public record UpcomingLateFee(
+            @Schema(example = "2026-11-21") LocalDate chargeOn,
+            Money amount,
+            @Schema(example = "2.00", description = "Percentage policies only") String percent,
+            @Schema(description = "Charged again every month the bill stays unpaid") boolean monthly) {
     }
 
     public record BillResponse(
@@ -44,10 +72,18 @@ public final class BillDtos {
             Money paid,
             MaintenanceBill.Status status,
             String note,
-            List<PaymentResponse> payments) {
+            List<PaymentResponse> payments,
+            List<LateFeeResponse> lateFees,
+            @Schema(description = "Null when no late fee is coming (no policy, bill settled, cap reached...)")
+            UpcomingLateFee upcomingLateFee) {
     }
 
-    public record SummaryResponse(Money outstanding, long overdueCount, LocalDate nextDueDate) {
+    /**
+     * overdueAmount (V23): what is left of the overdue bills. lateFees (V23): late fees, not waived, on the bills still
+     * to pay (already part of outstanding).
+     */
+    public record SummaryResponse(Money outstanding, long overdueCount, LocalDate nextDueDate, Money overdueAmount,
+                                  Money lateFees) {
     }
 
     // ----------------------------------------------------------- society office

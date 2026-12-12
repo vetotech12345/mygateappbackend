@@ -566,7 +566,8 @@ public class OnlinePaymentService {
         order.setFailureCode(null);
         order.setFailureReason(null);
         boolean applied = amountMatches && switch (order.getPurpose()) {
-            case MAINTENANCE_BILL -> bills.settleOnline(order.getTargetId(), order.getAmount(), payment.id(), now);
+            case MAINTENANCE_BILL -> bills.settleOnline(order.getTargetId(), order.getAmount(), payment.id(), now,
+                    order.getUserId());
             case PARKING_PAYMENT -> parkingPayments.settleOnline(order.getTargetId(), order.getAmount(), payment.id());
         };
         order.setSettlement(applied ? Settlement.APPLIED : Settlement.NEEDS_REFUND);

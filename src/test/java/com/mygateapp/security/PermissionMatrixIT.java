@@ -172,6 +172,23 @@ class PermissionMatrixIT extends IntegrationTest {
                         "/api/v1/maintenance-bills/" + id + "/payments", Map.of("amount", "1000", "method", "UPI"), t)),
                 change("BILL_WAIVE", "waive a bill", this::bill, (t, id) -> send("POST",
                         "/api/v1/maintenance-bills/" + id + "/waive", Map.of("note", "Hardship"), t)),
+                change("BILL_WAIVE", "waive a late fee", this::lateFee, (t, id) -> send("POST",
+                        "/api/v1/maintenance-bills/late-fees/" + id + "/waive", Map.of("note", "First delay"), t)),
+                read("BILL_VIEW", "see the billing settings", NONE,
+                        (t, id) -> send("GET", "/api/v1/maintenance-bills/settings", null, t)),
+                change("BILL_SETTINGS_MANAGE", "set the late fee policy", NONE, (t, id) -> send("PUT",
+                        "/api/v1/maintenance-bills/settings", Map.of("lateFeeType", "FLAT", "lateFeeAmount", "100",
+                                "remindersEnabled", true), t)),
+                read("BILL_VIEW", "list every flat's payments", NONE,
+                        (t, id) -> send("GET", "/api/v1/maintenance-bills/payments", null, t)),
+                read("BILL_VIEW", "open a payment receipt", this::receipt,
+                        (t, id) -> send("GET", "/api/v1/maintenance-bills/receipts/" + id, null, t)),
+                read("BILL_VIEW", "download a receipt PDF", this::receipt,
+                        (t, id) -> send("GET", "/api/v1/maintenance-bills/receipts/" + id + "/pdf", null, t)),
+                read("BILL_VIEW", "see the outstanding dues", NONE,
+                        (t, id) -> send("GET", "/api/v1/maintenance-bills/dues", null, t)),
+                read("BILL_VIEW", "reconcile the collections", NONE,
+                        (t, id) -> send("GET", "/api/v1/maintenance-bills/reconciliation", null, t)),
 
                 read("COMPLAINT_VIEW", "list every flat's complaints", NONE,
                         (t, id) -> send("GET", "/api/v1/complaints", null, t)),
@@ -187,6 +204,15 @@ class PermissionMatrixIT extends IntegrationTest {
                         "/api/v1/complaints/" + id, Map.of("assignedToUserId", adminUserId()), t)),
                 read("COMPLAINT_ASSIGN", "list who complaints can be assigned to", NONE,
                         (t, id) -> send("GET", "/api/v1/complaints/assignees", null, t)),
+                read("COMPLAINT_VIEW", "read a complaint's chat", this::complaint,
+                        (t, id) -> send("GET", "/api/v1/complaints/" + id + "/messages", null, t)),
+                read("COMPLAINT_VIEW", "mark a complaint's chat read", this::complaint, (t, id) -> send("POST",
+                        "/api/v1/complaints/" + id + "/messages/read", Map.of("upTo", 0), t)),
+                change("COMPLAINT_EDIT", "answer in a complaint's chat", this::complaint, (t, id) -> send("POST",
+                        "/api/v1/complaints/" + id + "/messages", Map.of("body", "We are on it"), t)),
+                change("COMPLAINT_EDIT", "write an internal note in a complaint's chat", this::complaint,
+                        (t, id) -> send("POST", "/api/v1/complaints/" + id + "/messages",
+                                Map.of("body", "Vendor called", "internal", true), t)),
 
                 read("AMENITY_VIEW", "list every flat's bookings", NONE,
                         (t, id) -> send("GET", "/api/v1/amenity-bookings", null, t)),
@@ -229,6 +255,11 @@ class PermissionMatrixIT extends IntegrationTest {
                         (t, id) -> send("GET", "/api/v1/gate-passes/" + id, null, t)),
                 read("GATE_PASS_LOG_VIEW", "list kid exit passes", NONE,
                         (t, id) -> send("GET", "/api/v1/kid-exit-passes?scope=PAST", null, t)),
+
+                read("DELIVERY_LOG_VIEW", "list parcels at the desk", NONE,
+                        (t, id) -> send("GET", "/api/v1/parcels", null, t)),
+                read("DELIVERY_LOG_VIEW", "open a parcel", this::parcel,
+                        (t, id) -> send("GET", "/api/v1/parcels/" + id, null, t)),
 
                 read("COMMUNITY_VIEW", "list polls", NONE, (t, id) -> send("GET", "/api/v1/polls", null, t)),
                 read("COMMUNITY_VIEW", "open a poll", this::poll, (t, id) -> send("GET", "/api/v1/polls/" + id, null, t)),
@@ -341,6 +372,27 @@ class PermissionMatrixIT extends IntegrationTest {
         return id(sendOk("POST", "/api/v1/maintenance-bills", billRequest(), w.adminToken()));
     }
 
+    /** A ₹100 late fee on a fresh bill, as the billing job would have charged it (V23). */
+    private String lateFee() throws Exception {
+        UUID billId = UUID.fromString(bill());
+        UUID feeId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO maintenance_bill_late_fees (id, society_id, bill_id, charge_no, charged_on, amount, status,
+                                                        created_at, updated_at, version)
+                VALUES (?, ?, ?, 1, ?, 100, 'ACTIVE', now(), now(), 0)""", feeId, w.societyId(), billId, today);
+        jdbc.update("INSERT INTO maintenance_bill_lines (bill_id, position, label, amount, kind, late_fee_id) "
+                + "VALUES (?, 1, 'Late fee', 100, 'LATE_FEE', ?)", billId, feeId);
+        jdbc.update("UPDATE maintenance_bills SET total = total + 100 WHERE id = ?", billId);
+        return feeId.toString();
+    }
+
+    /** The receipt of a payment the office recorded. */
+    private String receipt() throws Exception {
+        JsonNode paid = sendOk("POST", "/api/v1/maintenance-bills/" + bill() + "/payments",
+                Map.of("amount", "1000", "method", "UPI"), w.adminToken());
+        return paid.get("payments").get(0).get("receiptId").asString();
+    }
+
     private String complaint() throws Exception {
         return id(sendOk("POST", "/api/v1/complaints", Map.of("category", "LIFT", "title", "Lift stuck",
                 "description", "The lift has been stuck since morning.", "flatId", w.flat101()), w.resident101Token()));
@@ -397,6 +449,10 @@ class PermissionMatrixIT extends IntegrationTest {
         return id(sendOk("POST", "/api/v1/gate-passes", Map.of("flatId", w.flat101(), "purpose", "REPAIR",
                 "items", List.of(Map.of("name", "Microwave", "quantity", 1)), "carrier", Map.of("name", "Raju Movers"),
                 "validFrom", now.toString(), "validUntil", now.plusSeconds(3600).toString()), w.resident101Token()));
+    }
+
+    private String parcel() throws Exception {
+        return id(sendOk("POST", "/api/v1/parcels", Map.of("flatId", w.flat101(), "courier", "Amazon"), w.guardToken()));
     }
 
     private String poll() throws Exception {

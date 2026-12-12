@@ -70,6 +70,8 @@ public enum Permission {
     BILL_PAYMENT_RECORD,
     /** Waiving a bill is a financial approval. */
     BILL_WAIVE,
+    /** The late fee policy and the bill reminder schedule (V23): a financial decision, held by those who approve waivers. */
+    BILL_SETTINGS_MANAGE,
     PARKING_PAYMENT_RECORD,
     /** Refunds and waivers of parking charges (financial approvals). */
     PARKING_PAYMENT_MANAGE,

@@ -1,9 +1,15 @@
 package com.mygateapp.billing.service;
 
+import com.mygateapp.audit.service.AuditService;
 import com.mygateapp.billing.dto.BillDtos;
+import com.mygateapp.billing.entity.BillLateFee;
 import com.mygateapp.billing.entity.BillPayment;
+import com.mygateapp.billing.entity.BillReceipt;
+import com.mygateapp.billing.entity.BillingSettings;
 import com.mygateapp.billing.entity.MaintenanceBill;
+import com.mygateapp.billing.repository.BillLateFeeRepository;
 import com.mygateapp.billing.repository.BillPaymentRepository;
+import com.mygateapp.billing.repository.BillReceiptRepository;
 import com.mygateapp.billing.repository.MaintenanceBillRepository;
 import com.mygateapp.common.Ids;
 import com.mygateapp.common.Pages;
@@ -31,9 +37,13 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,27 +67,43 @@ public class MaintenanceBillService {
 
     private final MaintenanceBillRepository bills;
     private final BillPaymentRepository payments;
+    private final BillLateFeeRepository lateFees;
+    private final BillReceiptRepository receipts;
+    private final BillReceiptService receiptService;
+    private final BillingSettingsService billingSettings;
     private final FlatService flats;
     private final FlatMembershipRepository flatMemberships;
     private final SocietyRepository societies;
     private final NotificationService notifications;
+    private final AuditService audit;
     private final AccessService access;
     private final Clock clock;
 
-    public MaintenanceBillService(MaintenanceBillRepository bills, BillPaymentRepository payments, FlatService flats,
-                                  FlatMembershipRepository flatMemberships, SocietyRepository societies,
-                                  NotificationService notifications, AccessService access, Clock clock) {
+    public MaintenanceBillService(MaintenanceBillRepository bills, BillPaymentRepository payments,
+                                  BillLateFeeRepository lateFees, BillReceiptRepository receipts,
+                                  BillReceiptService receiptService, BillingSettingsService billingSettings,
+                                  FlatService flats, FlatMembershipRepository flatMemberships, SocietyRepository societies,
+                                  NotificationService notifications, AuditService audit, AccessService access,
+                                  Clock clock) {
         this.bills = bills;
         this.payments = payments;
+        this.lateFees = lateFees;
+        this.receipts = receipts;
+        this.receiptService = receiptService;
+        this.billingSettings = billingSettings;
         this.flats = flats;
         this.flatMemberships = flatMemberships;
         this.societies = societies;
         this.notifications = notifications;
+        this.audit = audit;
         this.access = access;
         this.clock = clock;
     }
 
-    /** The caller's flats in the current society: outstanding balance, overdue bills and the next due date. */
+    /**
+     * The caller's flats in the current society: outstanding balance, overdue bills (count and amount), late fees and
+     * the next due date.
+     */
     @Transactional(readOnly = true)
     public BillDtos.SummaryResponse summary() {
         UUID societyId = access.currentSocietyId();
@@ -85,7 +111,9 @@ public class MaintenanceBillService {
         Collection<UUID> flatIds = Ids.orNil(access.access().flatIdsIn(societyId));
         LocalDate today = clock.instant().atZone(zone(societyId)).toLocalDate();
         return new BillDtos.SummaryResponse(Money.of(bills.sumOutstanding(societyId, flatIds), "INR"),
-                bills.countOverdue(societyId, flatIds, today), bills.nextDueDate(societyId, flatIds, today));
+                bills.countOverdue(societyId, flatIds, today), bills.nextDueDate(societyId, flatIds, today),
+                Money.of(bills.sumOverdue(societyId, flatIds, today), "INR"),
+                Money.of(lateFees.sumActiveOnUnsettled(societyId, flatIds), "INR"));
     }
 
     @Transactional(readOnly = true)
@@ -96,7 +124,8 @@ public class MaintenanceBillService {
         Page<MaintenanceBill> result = scope == BillDtos.BillScope.PAID
                 ? bills.findSettled(societyId, restrict, Ids.orNil(flatIds), Pages.of(page, size))
                 : bills.findDue(societyId, restrict, Ids.orNil(flatIds), Pages.of(page, size));
-        return PageResponse.of(result, MaintenanceBillService::toResponse);
+        Responder responder = responder(societyId, result.getContent());
+        return PageResponse.of(result, responder::toResponse);
     }
 
     @Transactional(readOnly = true)
@@ -183,6 +212,49 @@ public class MaintenanceBillService {
         payments.save(payment);
         bill.addPayment(payment);
         bills.flush();
+        receiptService.issue(bill, payment, null, payment.getRecordedBy());
+        return toResponse(bill);
+    }
+
+    /**
+     * Society office: waive a late fee that is not paid yet (BILL_WAIVE). The charge stays on record as WAIVED, its
+     * line leaves the bill, and the bill may become PAID. Tells the flat.
+     */
+    @Transactional
+    public BillDtos.BillResponse waiveLateFee(UUID feeId, BillDtos.WaiveRequest request) {
+        BillLateFee fee = lateFees.findById(feeId).orElseThrow(() -> new ApiException(ErrorCode.BILL_LATE_FEE_NOT_FOUND));
+        access.ensureInScope(fee.getSocietyId(), ErrorCode.BILL_LATE_FEE_NOT_FOUND);
+        access.require(fee.getSocietyId(), Permission.BILL_WAIVE);
+        MaintenanceBill bill = bills.findByIdForUpdate(fee.getBill().getId())
+                .orElseThrow(() -> new ApiException(ErrorCode.BILL_NOT_FOUND));
+        if (fee.getStatus() == BillLateFee.Status.WAIVED) {
+            throw new ApiException(ErrorCode.BILL_LATE_FEE_NOT_WAIVABLE, "This late fee has already been waived.");
+        }
+        if (bill.getStatus() == MaintenanceBill.Status.WAIVED) {
+            throw new ApiException(ErrorCode.BILL_SETTLED, "This bill has been waived.");
+        }
+        if (bill.getTotal().subtract(fee.getAmount()).compareTo(bill.getPaid()) < 0) {
+            throw new ApiException(ErrorCode.BILL_LATE_FEE_NOT_WAIVABLE,
+                    "This late fee has already been paid, so it cannot be waived.");
+        }
+        String note = request == null ? null : Strings.trimToNull(request.note());
+        fee.setStatus(BillLateFee.Status.WAIVED);
+        fee.setWaivedBy(access.currentUserId());
+        fee.setWaivedAt(clock.instant());
+        fee.setWaiveNote(note);
+        bill.removeLateFee(fee);
+        bills.flush();
+
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("lateFeeId", fee.getId());
+        details.put("amount", Money.scale(fee.getAmount()).toPlainString());
+        details.put("note", note == null ? "" : note);
+        audit.record(bill.getSocietyId(), "BILL_LATE_FEE_WAIVED", "MAINTENANCE_BILL", bill.getId(),
+                "Waived a late fee of " + rupees(fee.getAmount()) + " on bill " + bill.getBillNumber(), details);
+        notifications.notifyUsers(flatMemberships.findActiveResidentUserIds(List.of(bill.getFlat().getId())),
+                bill.getSocietyId(), NotificationType.MAINTENANCE_BILL, "Late fee waived",
+                "The " + rupees(fee.getAmount()) + " late fee on your bill for " + MONTH.format(bill.getPeriod())
+                        + " was waived.", Notification.ReferenceType.MAINTENANCE_BILL, bill.getId());
         return toResponse(bill);
     }
 
@@ -228,10 +300,12 @@ public class MaintenanceBillService {
     /**
      * Applies an online payment the provider confirmed (verified server-side). Returns false, changing nothing, when
      * the bill was settled meanwhile or the amount is now more than the balance: the money then needs a refund.
-     * No caller permission is checked: the verified provider confirmation is the authority.
+     * No caller permission is checked: the verified provider confirmation is the authority. {@code payerUserId}: the
+     * resident who paid (named on the receipt).
      */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public boolean settleOnline(UUID billId, BigDecimal amount, String providerPaymentId, Instant paidAt) {
+    public boolean settleOnline(UUID billId, BigDecimal amount, String providerPaymentId, Instant paidAt,
+                                UUID payerUserId) {
         MaintenanceBill bill = bills.findByIdForUpdate(billId).orElse(null);
         if (bill == null || bill.getStatus().settled() || Money.scale(amount).compareTo(bill.balance()) > 0) {
             return false;
@@ -248,6 +322,7 @@ public class MaintenanceBillService {
         payments.save(payment);
         bill.addPayment(payment);
         bills.flush();
+        receiptService.issue(bill, payment, payerUserId, null);
         notifications.notifyUsers(flatMemberships.findActiveResidentUserIds(List.of(bill.getFlat().getId())),
                 bill.getSocietyId(), NotificationType.MAINTENANCE_BILL, "Payment received",
                 rupees(payment.getAmount()) + " received online for " + MONTH.format(bill.getPeriod()) + ".",
@@ -289,13 +364,45 @@ public class MaintenanceBillService {
         return "₹" + format.format(amount);
     }
 
-    private static BillDtos.BillResponse toResponse(MaintenanceBill b) {
-        String currency = b.getCurrency();
-        return new BillDtos.BillResponse(b.getId(), b.getBillNumber(), b.getFlat().toRef(), b.getPeriod(), b.getIssuedAt(),
-                b.getDueDate(),
-                b.getLines().stream().map(l -> new BillDtos.BillLine(l.getLabel(), Money.of(l.getAmount(), currency))).toList(),
-                Money.of(b.getTotal(), currency), Money.of(b.getPaid(), currency), b.getStatus(), b.getNote(),
-                b.getPayments().stream().map(p -> new BillDtos.PaymentResponse(p.getId(), Money.of(p.getAmount(), currency),
-                        p.getPaidAt(), p.getMethod(), p.getReference())).toList());
+    private BillDtos.BillResponse toResponse(MaintenanceBill bill) {
+        return responder(bill.getSocietyId(), List.of(bill)).toResponse(bill);
+    }
+
+    /** Responses for bills of one society: their receipts and the society's late fee policy, loaded once. */
+    private Responder responder(UUID societyId, List<MaintenanceBill> list) {
+        List<UUID> paymentIds = list.stream().flatMap(b -> b.getPayments().stream()).map(BillPayment::getId).toList();
+        Map<UUID, BillReceipt> byPayment = paymentIds.isEmpty() ? Map.of() : receipts.findByPaymentIdIn(paymentIds).stream()
+                .collect(Collectors.toMap(BillReceipt::getPaymentId, Function.identity()));
+        ZoneId zone = zone(societyId);
+        return new Responder(billingSettings.settingsFor(societyId), zone, clock.instant().atZone(zone).toLocalDate(),
+                byPayment);
+    }
+
+    private record Responder(BillingSettings policy, ZoneId zone, LocalDate today, Map<UUID, BillReceipt> receipts) {
+
+        BillDtos.BillResponse toResponse(MaintenanceBill b) {
+            String currency = b.getCurrency();
+            LateFeeSchedule.Charge next = LateFeeSchedule.upcoming(policy, b, b.getIssuedAt().atZone(zone).toLocalDate(),
+                    today);
+            return new BillDtos.BillResponse(b.getId(), b.getBillNumber(), b.getFlat().toRef(), b.getPeriod(),
+                    b.getIssuedAt(), b.getDueDate(),
+                    b.getLines().stream().map(l -> new BillDtos.BillLine(l.getLabel(), Money.of(l.getAmount(), currency),
+                            l.getKind())).toList(),
+                    Money.of(b.getTotal(), currency), Money.of(b.getPaid(), currency), b.getStatus(), b.getNote(),
+                    b.getPayments().stream().map(p -> {
+                        BillReceipt receipt = receipts.get(p.getId());
+                        return new BillDtos.PaymentResponse(p.getId(), Money.of(p.getAmount(), currency), p.getPaidAt(),
+                                p.getMethod(), p.getReference(), receipt == null ? null : receipt.getId(),
+                                receipt == null ? null : receipt.getReceiptNumber());
+                    }).toList(),
+                    b.getLateFees().stream().map(f -> new BillDtos.LateFeeResponse(f.getId(), f.getChargeNo(),
+                            f.getChargedOn(), Money.of(f.getAmount(), currency),
+                            f.getPercent() == null ? null : Money.scale(f.getPercent()).toPlainString(),
+                            Money.of(f.getBaseAmount(), currency), f.getStatus(), f.getWaivedAt(), f.getWaiveNote()))
+                            .toList(),
+                    next == null ? null : new BillDtos.UpcomingLateFee(next.chargeOn(), Money.of(next.amount(), currency),
+                            next.percent() == null ? null : next.percent().toPlainString(),
+                            policy.getLateFeeRepeat() == BillingSettings.Repeat.MONTHLY));
+        }
     }
 }

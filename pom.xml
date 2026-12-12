@@ -19,6 +19,7 @@
 		<springdoc.version>3.2.0</springdoc.version>
 		<firebase-admin.version>9.11.0</firebase-admin.version>
 		<google-http-client.version>2.2.0</google-http-client.version>
+		<pdfbox.version>3.0.8</pdfbox.version>
 	</properties>
 
 	<dependencies>
@@ -97,6 +98,13 @@
 			<groupId>com.google.http-client</groupId>
 			<artifactId>google-http-client-jackson2</artifactId>
 			<version>${google-http-client.version}</version>
+		</dependency>
+
+		<!-- Maintenance payment receipts as PDF (V23). Standard fonts only; nothing is embedded. -->
+		<dependency>
+			<groupId>org.apache.pdfbox</groupId>
+			<artifactId>pdfbox</artifactId>
+			<version>${pdfbox.version}</version>
 		</dependency>
 
 		<!-- Boilerplate reduction for JPA entities only -->

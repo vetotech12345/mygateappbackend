@@ -3,9 +3,10 @@
 The API the Flutter app and the admin dashboard use. This file is the entry point. The endpoints that existed before
 Part 1 are documented in [docs/api-contracts.md](docs/api-contracts.md) (catalogue, permissions, captured samples) and
 [docs/PARKING_API_CONTRACTS.md](docs/PARKING_API_CONTRACTS.md). This file adds every endpoint and field that Part 1
-added or changed. The running server also describes itself at `/swagger-ui.html` (development; off in production).
+and Part 2 added or changed (Part 2 starts at [section 10](#10-advanced-maintenance-billing-part-2-18-v23)). The running
+server also describes itself at `/swagger-ui.html` (development; off in production).
 
-Updated 2026-12-11. Database version V22.
+Updated 2026-12-11. Database version V25.
 
 ## Conventions (unchanged)
 
@@ -276,3 +277,303 @@ At most 100 actions. `type`: `VISITOR_EXIT`, `DELIVERY_EXIT`, `STAFF_EXIT`. `cli
   (`REFRESH_TOKEN_REUSED`). Every request checks that the user is active and the session is not revoked.
 - `GET /actuator/health` (liveness and readiness) is public; everything else needs a token.
 - Uploads: at most 5 MB; the file type is checked from its content (images and PDF only).
+
+## 10. Advanced maintenance billing (Part 2 §18, V23)
+
+Late fees, bill reminders, a receipt for every payment (also as a PDF), payment history, dues and reconciliation.
+Nothing was removed or renamed: the new bill and summary fields are additions, and late fees are ordinary bill lines,
+so `total`, `paid` and the balance stay correct for apps that do not know about them.
+
+| Method | Path | Who |
+|---|---|---|
+| GET | `/maintenance-bills/settings` | office (BILL_VIEW) |
+| PUT | `/maintenance-bills/settings` | office (BILL_SETTINGS_MANAGE, new) |
+| POST | `/maintenance-bills/late-fees/{id}/waive` | office (BILL_WAIVE) |
+| GET | `/maintenance-bills/payments?from=&to=&method=&page=&size=` | resident (own flats), office (whole society) |
+| GET | `/maintenance-bills/receipts/{id}` | resident of the flat (BILL_VIEW_OWN), office (BILL_VIEW) |
+| GET | `/maintenance-bills/receipts/{id}/pdf` | the same |
+| GET | `/maintenance-bills/dues?towerId=&page=&size=` | office (BILL_VIEW) |
+| GET | `/maintenance-bills/reconciliation?from=&to=` | office (BILL_VIEW) |
+| GET | `/maintenance-bills/{id}` and the lists → new fields below | as before |
+| GET | `/maintenance-bills/summary` → new `overdueAmount`, `lateFees` | as before |
+
+### Late fee and reminder settings
+
+`PUT /maintenance-bills/settings`
+
+```json
+{ "lateFeeType": "FLAT", "lateFeeAmount": "100", "lateFeePercent": null, "lateFeeGraceDays": 5,
+  "lateFeeRepeat": "ONCE", "lateFeeCap": null, "lateFeeEffectiveFrom": null,
+  "remindersEnabled": true, "reminderDays": [-3, 0, 7] }
+```
+
+- `lateFeeType`: `NONE` (the default for every society: no late fees), `FLAT` (`lateFeeAmount`, 1 to 100000) or
+  `PERCENT` (`lateFeePercent`, 0.01 to 25, of the bill's unpaid charges; never of earlier late fees).
+- `lateFeeGraceDays` (0 to 90, default 0): the first fee is charged on the day after the due date plus the grace
+  days. A bill issued after its due date counts from its issue day instead.
+- `lateFeeRepeat`: `ONCE`, or `MONTHLY` (again on the same day of each later month while the bill is unpaid).
+- `lateFeeCap` (optional, 1 or more): the most late fees one bill can get in total; waived fees count. For `FLAT` it
+  cannot be smaller than the fee.
+- `lateFeeEffectiveFrom`: bills due before this day never get a late fee. Leave it out for today (or for the current
+  start day when the terms do not change); a day in the past is refused.
+- `reminderDays` (up to 6, -30 to 60): days relative to the due date (negative = before) on which the flat is reminded
+  of an unpaid bill, between 09:00 and 21:00 society time, once per bill and day. Duplicates are removed and the list
+  is sorted. `remindersEnabled: false` turns reminders off; enabled reminders need at least one day.
+- → `200` the settings, with `updatedAt`. `GET` answers the same shape (the defaults when the society never saved any).
+  Every change is audited (`BILLING_SETTINGS_UPDATED`). New terms apply from the next run of the billing job; fees
+  already charged never change.
+
+The billing job runs every 15 minutes (`APP_JOBS_BILLING_DELAY`, when `JOBS_ENABLED`). It charges each fee once, also
+after a restart; if the server was down, fees missed in the last 7 days are caught up and older ones are skipped.
+
+### Late fees on a bill
+
+Bill responses gain:
+
+```json
+"lines": [ { "label": "Maintenance", "amount": { "amount": "4500.00", "currency": "INR" }, "kind": "CHARGE" },
+           { "label": "Late fee (Dec 2026)", "amount": { … }, "kind": "LATE_FEE" } ],
+"payments": [ { "id": "…", "amount": { … }, "paidAt": "…", "method": "UPI", "reference": "…",
+                "receiptId": "…", "receiptNumber": "GREENWOOD-MR-2026-1001" } ],
+"lateFees": [ { "id": "…", "chargeNo": 1, "chargedOn": "2026-11-21", "amount": { … }, "percent": "2.00",
+                "base": { … }, "status": "ACTIVE", "waivedAt": null, "waiveNote": null } ],
+"upcomingLateFee": { "chargeOn": "2026-12-21", "amount": { … }, "percent": "2.00", "monthly": true }
+```
+
+`lateFees` lists every fee, waived ones included (`status` `ACTIVE | WAIVED`); `percent` and `base` (the unpaid
+charges it was applied to) are null for a flat fee. A waived fee's line leaves the bill. `upcomingLateFee` is the fee
+the bill gets if it is still unpaid on `chargeOn`; it is null when none is coming (no policy, bill settled, cap
+reached, a one-time fee already charged, or a bill due before the policy started). A resident is notified when a fee
+is added or waived; both appear under `MAINTENANCE_BILL` notifications that open the bill.
+
+`GET /maintenance-bills/summary` adds `overdueAmount` (what is left of the overdue bills) and `lateFees` (late fees,
+not waived, included in `outstanding`).
+
+`POST /maintenance-bills/late-fees/{id}/waive` with optional `{ "note": "First delay" }` (200 characters) → `200` the
+bill. `409 BILL_LATE_FEE_NOT_WAIVABLE` when the fee is already waived or the payments already cover it;
+`409 BILL_SETTLED` when the whole bill was waived; `404 BILL_LATE_FEE_NOT_FOUND`. Audited as `BILL_LATE_FEE_WAIVED`.
+
+### Receipts
+
+Every payment, recorded by the office or paid online, gets exactly one receipt, numbered per society
+`{SOCIETY CODE}-MR-{year}-{n}` from 1001 (V23 gave existing payments receipts in payment order). Receipts never
+change (a database trigger refuses updates).
+
+`GET /maintenance-bills/receipts/{id}` →
+
+```json
+{ "id": "…", "receiptNumber": "GREENWOOD-MR-2026-1001", "issuedAt": "…", "societyName": "Greenwood Residency",
+  "societyAddress": "1 MG Road, Pune, Maharashtra 411001", "flatId": "…", "flatLabel": "A-101",
+  "payerName": "Aarav Mehta", "billId": "…", "billNumber": "GRW/2026-11/A-101", "billPeriod": "2026-11-01",
+  "amount": { … }, "method": "ONLINE", "reference": "pay_…", "paidAt": "…", "billTotal": { … },
+  "balanceAfter": { … }, "receivedBy": null }
+```
+
+`payerName` is the resident who paid online (null when the office recorded the payment); `receivedBy` is the office
+user who recorded it (null for online payments). `balanceAfter` is what was left on the bill right after the payment.
+
+`GET /maintenance-bills/receipts/{id}/pdf` → `200 application/pdf` (A4), `Content-Disposition: attachment;
+filename="<receipt number>.pdf"`, `Cache-Control: no-store`. Errors are JSON as usual (send
+`Accept: application/pdf, application/json`). Both receipt endpoints answer `404 BILL_RECEIPT_NOT_FOUND` for an
+unknown receipt or one of another society, and `403 ACCESS_DENIED` to a resident asking for another flat's receipt.
+The PDF shows the society's name and address, the receipt, flat, bill, payment and balance, the amount in words and
+"This is a computer-generated receipt and needs no signature." It has no registration number or signatory, because
+societies do not record them yet. The PDF uses the standard PDF font, which draws English letters only: Hindi
+(Devanagari) parts of a name or address are left out and ₹ is written "Rs.". The receipt JSON keeps the full text, and
+the app shows it there. A PDF in Hindi needs an embedded Unicode font (not yet done).
+
+### Payment history, dues and reconciliation
+
+`GET /maintenance-bills/payments` → a page of `{ id, billId, billNumber, period, flat, amount, paidAt, method,
+reference, receiptId, receiptNumber }`, newest first. Residents get their own flats' payments; the office gets the
+society's. Optional filters: `from`, `to` (society dates) and `method`.
+
+`GET /maintenance-bills/dues` → `{ outstanding, overdue, lateFees, flatsWithDues, flats }`, where `flats` is a page of
+`{ flat, unpaidBills, outstanding, overdue, lateFees, oldestDueDate }`, largest dues first. `towerId` narrows it to
+one tower.
+
+`GET /maintenance-bills/reconciliation?from=2026-11-01&to=2026-11-30` (default: this month so far; at most 366 days)
+→ `{ from, to, billsIssued, billed, lateFeesCharged, lateFeesWaived, billsWaived, waivedAmount, collected:
+[ { method, payments, amount } ], collectedTotal, online: { paidOrders, paidAmount, applied, appliedAmount,
+needsRefund, needsRefundAmount, refunded, refundedAmount }, mismatches: [ { type, reference, amount, paidAt, orderId,
+paymentId, billId } ] }`. `billed` counts the charges of bills issued in the period, without late fees. Mismatch
+types: `ORDER_NOT_RECORDED` (the provider confirmed an online payment but no payment is on the bill),
+`PAYMENT_WITHOUT_ORDER` (an `ONLINE` payment without a confirmed order) and `NEEDS_REFUND` (money received for a bill
+that was settled meanwhile); at most 200 are listed.
+
+## 11. Complaint help-desk chat (Part 2 §17, V24)
+
+The flat that raised a complaint and the society office write to each other inside the complaint: text, photos and
+PDFs, read marks and unread counts. The office can also add internal notes that residents never see. Older clients
+keep working: the complaint's existing comments are the same conversation (V24 numbered them), `POST
+/complaints/{id}/comments` still works, and the changed responses only gain fields.
+
+| Method | Path | Who |
+|---|---|---|
+| GET | `/complaints/{id}/messages?before=&after=&size=` | residents of the complaint's flat (COMPLAINT_VIEW_OWN), office (COMPLAINT_VIEW) |
+| POST | `/complaints/{id}/messages` (JSON, or multipart with files) | residents of the flat; office staff who may reply (COMPLAINT_EDIT) |
+| POST | `/complaints/{id}/messages/read` | anyone who may read the chat |
+| GET | `/complaints/unread` | residents (their flats' complaints; others get zeros) |
+| GET | `/complaints`, `/complaints/{id}` → new `unreadMessages`; `comments[]` → new `number`, `side`, `attachments` | as before |
+
+Guards and other roles without complaint access get 403. A complaint of another flat answers 403 ("This complaint
+belongs to another flat."), and one of another society 404.
+
+### Reading and polling
+
+`GET /complaints/{id}/messages` →
+
+```json
+{ "messages": [ { "id": "…", "number": 2, "side": "OFFICE", "author": { "id": "…", "name": "Sana Shaikh" },
+                  "body": "The plumber will come at 4 PM.", "internal": false,
+                  "attachments": [ { "id": "…", "url": "<signed link>", "contentType": "image/jpeg",
+                                     "name": "leak.jpg", "sizeBytes": 81234 } ],
+                  "createdAt": "2026-12-11T10:30:00Z", "mine": false, "clientId": null } ],
+  "hasMore": false, "lastNumber": 2, "read": { "mine": 1, "office": 2, "residents": 0 }, "unread": 1,
+  "side": "RESIDENT", "canSend": true, "status": "IN_PROGRESS" }
+```
+
+- Messages come oldest first and are numbered 1, 2, 3 … per complaint in the order the server stored them.
+  Residents never see internal notes, so the numbers they see can skip.
+- No cursor: the newest `size` messages (default 30, at most 100); `hasMore` means older ones exist.
+  `before=N`: the `size` messages before number N (reading back). `after=N`: the messages after N (polling);
+  `hasMore` then means more than `size` new ones are waiting. Both cursors, `before` < 1 or `after` < 0 → 400.
+- `lastNumber` is the newest number the caller may see. While the chat is open, poll with `after=lastNumber`
+  (the app does it every 5 seconds while it is in front); the notifications below cover the rest of the time.
+- `read` holds read positions as message numbers (0 = nothing): the caller's, the office's (anyone of it) and the
+  flat's other residents'. A resident's message counts as seen by the office when `read.office >= number`.
+- `unread` counts the messages of others after the caller's read position. `side` is the side the caller talks
+  for: `RESIDENT` for residents of the flat (also when they hold an office role), `OFFICE` for staff.
+- `canSend` is false when the complaint is `CLOSED`, and for staff who may only read (COMPLAINT_VIEW without
+  COMPLAINT_EDIT). `mine` marks the caller's messages; `clientId` is returned only on those.
+- Attachment links are signed and work without a token for 1 hour (`app.files.url-ttl`). Reading the
+  conversation again gives fresh links.
+
+### Sending
+
+`POST /complaints/{id}/messages` with `{ "body": "…", "clientId": "<uuid>", "internal": false }` (JSON), or as
+multipart: part `data` holding that JSON (the body may then be empty) and up to 3 parts `files`. Answer: 201 with the
+message.
+
+- `clientId` is a new random UUID from the app for each message. Sending the same one again (after a timeout) returns
+  the message already stored instead of a second copy.
+- `internal: true` is for the office only (403 for residents). Notes are never shown to residents and never
+  announced.
+- Files: JPEG, PNG, WebP or PDF, checked by their content, 5 MB each, 16 MB per request. A wrong type answers 415
+  `UNSUPPORTED_MEDIA_TYPE`, a larger file 413 `FILE_TOO_LARGE`.
+- 400 with field `body` for more than 1000 characters or a message with neither text nor files; 400 with field
+  `files` for more than 3 files.
+- A `CLOSED` complaint takes internal notes only: other messages answer 409 `COMPLAINT_CLOSED` ("This complaint is
+  closed. Raise a new complaint if the problem is back."). Staff with COMPLAINT_VIEW only get 403.
+- The sender's read position moves up to their own message.
+
+`POST /complaints/{id}/messages/read` with `{ "upTo": 7 }` → `{ "mine", "office", "residents" }`. A read position
+never moves back and stops at the last message the caller may see.
+
+`GET /complaints/unread` → `{ "messages": 3, "complaints": 2 }` for the complaints of the caller's flats.
+
+### Notifications
+
+- An office message reaches every active resident of the flat except its author: type `COMPLAINT_UPDATE`, new
+  `referenceType` `COMPLAINT_CHAT`, `referenceId` the complaint, title "New message on CMP-1042 from the society
+  office" and the text as body (cut at 200 characters, or "Sent a file" / "Sent 2 files"). The app opens the chat.
+  Public replies through the old comments endpoint now use the same reference type.
+- A resident's message reaches the staff member the complaint is assigned to while they may still reply, otherwise
+  everyone with COMPLAINT_EDIT or COMPLAINT_ASSIGN: type `GENERAL`, `referenceType` `COMPLAINT`, title "New message
+  on CMP-1042", body "Aarav Mehta (A-1204): …".
+
+### Changes to existing complaint responses
+
+- `unreadMessages` on every complaint: the caller's unread chat messages. For the office it also counts internal
+  notes of colleagues, unless the caller lives in the complaint's flat.
+- `comments[]` items gain `number`, `side` (`RESIDENT` or `OFFICE`) and `attachments` (same shape as above), and come
+  in number order. Comments and messages cannot be edited or deleted (the database refuses updates).
+
+## 12. Parcel handover (Part 2 §22, V26)
+
+Parcels kept at a gate's security desk for a flat, collected only against a 6-digit collection code that the flat's
+residents see in the app. Nothing changes in existing responses; the delivery "leave at gate" decision now also keeps
+a parcel (below).
+
+| Method | Path | Who |
+|---|---|---|
+| GET | `/parcels?scope=PENDING\|HISTORY&q=&flatId=&page=&size=` | residents (their flats; DELIVERY_VIEW_OWN), guards (GATE_LOG_VIEW), office (DELIVERY_LOG_VIEW) |
+| GET | `/parcels/{id}` (with `history`) | same |
+| POST | `/parcels` → 201 | guards on duty with the delivery entry toggle (DELIVERY_ENTRY) |
+| POST | `/parcels/{id}/handover` | same |
+| POST | `/parcels/{id}/return` | same |
+| POST | `/parcels/{id}/new-code` | residents of the parcel's flat (DELIVERY_DECIDE) |
+
+- `scope` defaults to `PENDING` (waiting at the desk or in a locker, newest first); `HISTORY` is collected or
+  returned, most recently closed first. `q` matches the courier, the flat number or the description. Lists carry no
+  `history`.
+- A parcel of another flat answers 403 ("This parcel belongs to another flat."), one of another society 404
+  (`PARCEL_NOT_FOUND`). Guards off duty get 403 `GUARD_OFF_DUTY`. `POST /parcels` accepts `Idempotency-Key`.
+
+`POST /parcels` `{ "flatId": "…", "courier": "Amazon", "packageCount": 2, "description": "Large box, fragile" }`
+(`courier` required, at most 60 characters; `packageCount` 1 to 20, default 1; `description` at most 200). An
+inactive flat or one of another society → 400 `INVALID_FLAT` on `flatId`. Response:
+
+```json
+{ "id": "…", "flat": { "id": "…", "tower": "A", "number": "1204", "label": "A-1204" },
+  "gate": { "id": "…", "name": "Main Gate" }, "courier": "Amazon", "packageCount": 2,
+  "description": "Large box, fragile", "status": "RECEIVED", "storage": "DESK", "lockerRef": null,
+  "receivedAt": "2026-12-11T10:30:00Z", "receivedBy": "Ramesh Yadav", "deliveryId": null,
+  "collectionCode": null, "codeBlocked": false, "closedAt": null, "closedBy": null, "closedGate": null,
+  "collectedBy": null, "returnReason": null,
+  "history": [ { "title": "Received at Main Gate", "at": "…", "actor": "Ramesh Yadav", "status": "RECEIVED" } ] }
+```
+
+- `status`: `RECEIVED` (waiting), `COLLECTED`, `RETURNED`. `storage`: `DESK` or `LOCKER` (with `lockerRef`).
+- `collectionCode` is filled **only for residents of the parcel's flat**, only while it waits and its code is not
+  blocked. Guards and the office always get `null`. The code is never put in a notification.
+- `codeBlocked`: 5 wrong codes were tried; any handover then answers 409 `PARCEL_CODE_BLOCKED` until a resident of the
+  flat calls `new-code`.
+
+`POST /parcels/{id}/handover` `{ "code": "482913", "collectedBy": "Priya (daughter)" }` (`collectedBy` optional, at
+most 60):
+
+- Not 6 digits → 400 `VALIDATION_FAILED` on `code` ("Enter the 6-digit collection code"); not counted as a try.
+- Wrong code → 400 `PARCEL_CODE_WRONG` with a field error on `code`: "Wrong code. 4 tries left." … "Wrong code. 1 try
+  left.", the fifth "Wrong code. The code is now blocked: …". Each wrong try is kept (in `history` as "Wrong collection
+  code entered at Main Gate") although the request fails; the fifth also notifies the flat.
+- Already collected or returned → 409 `PARCEL_CLOSED` ("This parcel was already collected." / "… returned to the
+  courier."). A locker parcel → 409 `PARCEL_IN_LOCKER`.
+- Success → the parcel, `COLLECTED`, with `closedAt`, `closedBy`, `closedGate` (the guard's gate, any gate of the
+  society may hand over) and `collectedBy`.
+
+`POST /parcels/{id}/return` `{ "reason": "Wrong flat on the label" }`: reason required (400 on `reason`, "Say why the
+parcel goes back"), at most 200. Closed parcels → 409 `PARCEL_CLOSED`.
+
+`POST /parcels/{id}/new-code` (no body): the next code version; the old code stops working and wrong tries go back to
+0. Someone outside the flat → 403 `NOT_FLAT_RESIDENT`; a closed parcel → 409 `PARCEL_CLOSED`. Codes are derived from
+the server secret (`JWT_SECRET`) with HMAC-SHA256 and are not stored; changing the secret changes the code of every
+waiting parcel (the app shows the new ones).
+
+### Parcels from deliveries
+
+When a resident answers a delivery with `POST /deliveries/{id}/leave-at-gate`, the server also keeps a parcel at that
+delivery's gate: courier = the delivery company, the same package count, `deliveryId` set, `receivedBy` the guard who
+logged the delivery, first history entry "Kept at Main Gate" / "The resident asked to leave it at the gate.". The
+delivery response is unchanged. If the agent left with the parcel after all, the guard returns it with a reason.
+
+### Notifications
+
+Type `PARCEL_UPDATE`, `referenceType` `PARCEL`, `referenceId` the parcel, to every active resident of the flat:
+"Parcel from Amazon is at the Main Gate" / "Show the collection code in the app at the security desk to collect it.";
+"Parcel from Amazon collected" / "Handed over to Priya (daughter) at Main Gate by Ramesh Yadav."; "Parcel from Amazon
+returned to the courier" / "Reason: …"; "Collection code blocked: parcel from Amazon". Older apps show them as general
+notifications; preference key `PARCEL_UPDATE`.
+
+### Parcel lockers (interface only)
+
+No locker vendor is chosen, so there is no locker HTTP endpoint. A vendor adapter implements
+`com.mygateapp.parcels.locker.ParcelLockerGateway` (told when a code is issued or replaced, and when a parcel is
+released; the default does nothing) and calls `ParcelService.lockerDeposit` / `lockerPickup` from its own
+authenticated webhook. Locker parcels use the same code; the desk refuses them (`PARCEL_IN_LOCKER`).
+
+### Retention
+
+The nightly retention job clears `description` and `collectedBy` of parcels closed longer than the society's
+`visitor_retention_days` (default 365). The history (who acted: staff and the flat's residents) stays, as for
+deliveries; its table refuses updates.

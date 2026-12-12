@@ -24,7 +24,11 @@ public class Notification extends IdentifiedEntity {
         VEHICLE, PARKING_REQUEST, PARKING_ALLOCATION, PARKING_PERMIT, PARKING_SESSION, PARKING_PAYMENT,
         EMERGENCY_ALERT, GATE_PASS, KID_EXIT_PASS, POLL, EVENT, AMENITY_BOOKING, MAINTENANCE_BILL,
         /** A flat membership ("Add Home" request) was approved or rejected. */
-        RESIDENCE
+        RESIDENCE,
+        /** A new message in a complaint's chat (V24); the reference is the complaint. */
+        COMPLAINT_CHAT,
+        /** A parcel at the security desk (V26). */
+        PARCEL
     }
 
     @Column(name = "user_id", nullable = false)

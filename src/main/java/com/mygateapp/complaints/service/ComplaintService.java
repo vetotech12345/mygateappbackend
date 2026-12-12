@@ -5,6 +5,7 @@ import com.mygateapp.common.Pages;
 import com.mygateapp.common.Strings;
 import com.mygateapp.common.dto.PageResponse;
 import com.mygateapp.common.dto.Refs;
+import com.mygateapp.complaints.dto.ComplaintChatDtos;
 import com.mygateapp.complaints.dto.ComplaintDtos;
 import com.mygateapp.complaints.entity.Complaint;
 import com.mygateapp.complaints.entity.ComplaintComment;
@@ -31,6 +32,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.Sort;
@@ -59,13 +61,16 @@ public class ComplaintService {
     private final FileService files;
     private final NotificationService notifications;
     private final AccessService access;
+    private final ComplaintChatService chat;
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
     public ComplaintService(ComplaintRepository complaints, ComplaintCommentRepository comments, ComplaintStatusHistoryRepository history,
                             FlatRepository flats, UserRepository users, FlatMembershipRepository flatMemberships,
                             FileService files,
-                            NotificationService notifications, AccessService access, JdbcTemplate jdbc, Clock clock) {
+                            NotificationService notifications, AccessService access, ComplaintChatService chat,
+                            JdbcTemplate jdbc, Clock clock) {
+        this.chat = chat;
         this.complaints = complaints;
         this.comments = comments;
         this.history = history;
@@ -120,8 +125,10 @@ public class ComplaintService {
             }
         }
         var pageable = Pages.of(page, size, sort, SORT_FIELDS, Sort.by(Sort.Direction.DESC, "updatedAt"));
-        return PageResponse.of(complaints.search(societyId, !admin, Ids.orNil(flatIds), status, category, flatId,
-                Strings.likePattern(q), pageable), c -> toResponse(c, false));
+        var found = complaints.search(societyId, !admin, Ids.orNil(flatIds), status, category, flatId,
+                Strings.likePattern(q), pageable);
+        Map<UUID, Integer> unread = chat.unreadCounts(found.getContent());
+        return PageResponse.of(found, c -> toResponse(c, false, unread.getOrDefault(c.getId(), 0)));
     }
 
     @Transactional(readOnly = true)
@@ -247,26 +254,19 @@ public class ComplaintService {
             requireOwnFlat(complaint);
         }
         User actor = currentUser();
-        ComplaintComment comment = new ComplaintComment();
-        comment.setComplaintId(complaint.getId());
-        comment.setAuthorId(actor.getId());
-        comment.setAuthorName(actor.displayName());
-        comment.setBody(request.body().trim());
-        comment.setInternal(admin && Boolean.TRUE.equals(request.internal()));
-        comment.setCreatedAt(clock.instant());
-        comments.save(comment);
+        // The same conversation as the chat (V24); this endpoint keeps its rule: staff who may reply write as the office.
+        ComplaintComment.Side side = admin ? ComplaintComment.Side.OFFICE : ComplaintComment.Side.RESIDENT;
+        ComplaintComment comment = chat.append(complaint, actor, side, request.body().trim(),
+                admin && Boolean.TRUE.equals(request.internal()), null, List.of());
+        chat.markRead(complaint.getId(), actor.getId(), side, comment.getMessageNo());
         if (admin && !comment.isInternal()) {
-            notifications.notifyUsers(flatMemberships.findActiveResidentUserIds(List.of(complaint.getFlat().getId())),
-                    complaint.getSocietyId(), NotificationType.COMPLAINT_UPDATE,
-                    "New reply on " + complaint.getTicketNumber(), comment.getBody(),
-                    Notification.ReferenceType.COMPLAINT, complaint.getId());
+            chat.notifyResidents(complaint, actor.getId(), "New reply on " + complaint.getTicketNumber(), comment.getBody());
         } else if (!admin) {
             notifications.notifyUsers(admins(complaint.getSocietyId()), complaint.getSocietyId(), NotificationType.GENERAL,
                     "New comment on " + complaint.getTicketNumber(), comment.getBody(),
                     Notification.ReferenceType.COMPLAINT, complaint.getId());
         }
-        return new ComplaintDtos.CommentResponse(comment.getId(), comment.getAuthorName(), comment.getBody(),
-                comment.isInternal(), comment.getCreatedAt());
+        return commentResponse(comment, List.of());
     }
 
     // ------------------------------------------------------------------ helpers
@@ -331,23 +331,36 @@ public class ComplaintService {
     }
 
     private ComplaintDtos.ComplaintResponse toResponse(Complaint c, boolean details) {
+        return toResponse(c, details, chat.unreadCounts(List.of(c)).getOrDefault(c.getId(), 0));
+    }
+
+    private ComplaintDtos.ComplaintResponse toResponse(Complaint c, boolean details, int unreadMessages) {
         // Internal notes are for staff who see the society's complaints.
         boolean admin = access.hasPermission(c.getSocietyId(), Permission.COMPLAINT_VIEW);
         List<Refs.TimelineEvent> timeline = details
                 ? history.findByComplaintIdOrderByChangedAtAsc(c.getId()).stream().map(ComplaintStatusHistory::toTimeline).toList()
                 : List.of();
-        List<ComplaintDtos.CommentResponse> commentList = details
-                ? comments.findByComplaintIdOrderByCreatedAtAsc(c.getId()).stream()
-                .filter(cm -> admin || !cm.isInternal())
-                .map(cm -> new ComplaintDtos.CommentResponse(cm.getId(), cm.getAuthorName(), cm.getBody(), cm.isInternal(),
-                        cm.getCreatedAt()))
-                .toList()
-                : List.of();
+        List<ComplaintDtos.CommentResponse> commentList = List.of();
+        if (details) {
+            List<ComplaintComment> visible = comments.findByComplaintIdOrderByMessageNoAsc(c.getId()).stream()
+                    .filter(cm -> admin || !cm.isInternal())
+                    .toList();
+            Map<UUID, List<ComplaintChatDtos.AttachmentResponse>> attached = chat.attachments(visible);
+            commentList = visible.stream()
+                    .map(cm -> commentResponse(cm, attached.getOrDefault(cm.getId(), List.of())))
+                    .toList();
+        }
         return new ComplaintDtos.ComplaintResponse(c.getId(), c.getTicketNumber(), c.getCategory(), c.getTitle(),
                 c.getDescription(), c.getAttachmentFileIds().stream().map(files::signedUrl).toList(), c.getCreatedAt(),
                 c.getUpdatedAt(), c.getStatus(), c.getAdminRemarks(), c.getFlat().toRef(),
                 new Refs.UserRef(c.getRaisedBy().getId(), c.getRaisedBy().displayName()),
                 c.getAssignedTo() == null ? null : new Refs.UserRef(c.getAssignedTo().getId(), c.getAssignedTo().displayName()),
-                c.getResolvedAt(), c.getClosedAt(), timeline, commentList);
+                c.getResolvedAt(), c.getClosedAt(), timeline, commentList, unreadMessages);
+    }
+
+    private static ComplaintDtos.CommentResponse commentResponse(ComplaintComment comment,
+                                                                 List<ComplaintChatDtos.AttachmentResponse> attachments) {
+        return new ComplaintDtos.CommentResponse(comment.getId(), comment.getAuthorName(), comment.getBody(),
+                comment.isInternal(), comment.getCreatedAt(), comment.getMessageNo(), comment.getAuthorSide(), attachments);
     }
 }

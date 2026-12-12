@@ -128,6 +128,7 @@ public enum ErrorCode {
     COMPLAINT_NOT_FOUND(HttpStatus.NOT_FOUND, "This complaint no longer exists."),
     INVALID_STATUS_TRANSITION(HttpStatus.CONFLICT, "This status change is not allowed."),
     COMPLAINT_NOT_EDITABLE(HttpStatus.CONFLICT, "Only open complaints can be edited."),
+    COMPLAINT_CLOSED(HttpStatus.CONFLICT, "This complaint is closed. Raise a new complaint if the problem is back."),
     INVALID_ASSIGNEE(HttpStatus.BAD_REQUEST, "Complaints can only be assigned to staff who handle complaints in this society."),
 
     // Notices and notifications
@@ -223,6 +224,15 @@ public enum ErrorCode {
     GATE_PASS_NOT_FOUND(HttpStatus.NOT_FOUND, "No gate pass matches this code."),
     GATE_PASS_NOT_ACTIVE(HttpStatus.CONFLICT, "This gate pass has already been used, cancelled or has expired."),
     GATE_PASS_NOT_VALID_NOW(HttpStatus.CONFLICT, "This gate pass is not valid at this time."),
+
+    // Parcels at the security desk (V26)
+    PARCEL_NOT_FOUND(HttpStatus.NOT_FOUND, "This parcel does not exist."),
+    PARCEL_CLOSED(HttpStatus.CONFLICT, "This parcel was already collected or returned."),
+    PARCEL_CODE_WRONG(HttpStatus.BAD_REQUEST, "Wrong collection code."),
+    PARCEL_CODE_BLOCKED(HttpStatus.CONFLICT,
+            "Too many wrong codes were tried. A resident of the flat must get a new code in the app."),
+    PARCEL_IN_LOCKER(HttpStatus.CONFLICT, "This parcel is in a parcel locker: the resident opens it with the code."),
+
     KID_PASS_NOT_FOUND(HttpStatus.NOT_FOUND, "This kid exit pass does not exist."),
     KID_PASS_NOT_ACTIVE(HttpStatus.CONFLICT, "This pass is no longer active."),
     KID_PASS_NOT_VALID_NOW(HttpStatus.CONFLICT, "This pass is not valid at this time."),
@@ -245,6 +255,9 @@ public enum ErrorCode {
     BILL_NOT_FOUND(HttpStatus.NOT_FOUND, "This bill does not exist."),
     BILL_ALREADY_ISSUED(HttpStatus.CONFLICT, "A bill for this month has already been issued to the flat."),
     BILL_SETTLED(HttpStatus.CONFLICT, "This bill is already paid or waived."),
+    BILL_LATE_FEE_NOT_FOUND(HttpStatus.NOT_FOUND, "This late fee does not exist."),
+    BILL_LATE_FEE_NOT_WAIVABLE(HttpStatus.CONFLICT, "This late fee can no longer be waived."),
+    BILL_RECEIPT_NOT_FOUND(HttpStatus.NOT_FOUND, "This receipt does not exist."),
 
     // Roles and permissions (V13)
     ROLE_NOT_FOUND(HttpStatus.NOT_FOUND, "This role does not exist."),

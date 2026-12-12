@@ -95,6 +95,9 @@ class RbacCatalogIT extends IntegrationTest {
     private static final Set<String> STAFF_REGISTRATION_OFFICE = Set.of("STAFF_APPROVE");
     private static final Set<String> STAFF_REGISTRATION_RESIDENT = Set.of("STAFF_REGISTER_OWN");
 
+    /** V23: the late fee policy and bill reminders, set by whoever approves waivers. */
+    private static final Set<String> BILLING_SETTINGS = Set.of("BILL_SETTINGS_MANAGE");
+
     private static final List<String> NEW_TEMPLATES = List.of(
             "COMMUNITY_ADMIN", "SOCIETY_MANAGER", "PRESIDENT", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR",
             "SECURITY_ADMIN", "SECURITY_MANAGER", "HELPDESK_MANAGER", "FACILITY_MANAGER", "UTILITY_MANAGER",
@@ -110,9 +113,10 @@ class RbacCatalogIT extends IntegrationTest {
     void originalRolesKeepTheirPermissionsAndAdminsGainRoleManagement() {
         // Everything admins could do before, in V15's codes, plus role management.
         assertThat(granted("SUPER_ADMIN")).isEqualTo(union(PLATFORM_BEFORE_V13, afterV15(SOCIETY_ADMIN_BEFORE_V13),
-                ROLE_ADMINISTRATION, Set.of("PLATFORM_ROLE_MANAGE"), OFFICE_SAFETY_AND_COMMUNITY, STAFF_REGISTRATION_OFFICE));
+                ROLE_ADMINISTRATION, Set.of("PLATFORM_ROLE_MANAGE"), OFFICE_SAFETY_AND_COMMUNITY, STAFF_REGISTRATION_OFFICE,
+                BILLING_SETTINGS));
         assertThat(granted("SOCIETY_ADMIN")).isEqualTo(union(afterV15(SOCIETY_ADMIN_BEFORE_V13), ROLE_ADMINISTRATION,
-                OFFICE_SAFETY_AND_COMMUNITY, STAFF_REGISTRATION_OFFICE));
+                OFFICE_SAFETY_AND_COMMUNITY, STAFF_REGISTRATION_OFFICE, BILLING_SETTINGS));
         assertThat(granted("RESIDENT")).isEqualTo(union(RESIDENT_BEFORE_V13, STAFF_REGISTRATION_RESIDENT));
         assertThat(granted("GUARD")).isEqualTo(GUARD_BEFORE_V13);
 
@@ -197,6 +201,10 @@ class RbacCatalogIT extends IntegrationTest {
         List<String> approvers = List.of("SUPER_ADMIN", "SOCIETY_ADMIN", "TREASURER");
         List<String> bookkeepers = List.of("SUPER_ADMIN", "SOCIETY_ADMIN", "TREASURER", "ACCOUNTANT");
         assertThat(holders("BILL_WAIVE")).containsExactlyInAnyOrderElementsOf(approvers);
+        assertThat(holders("BILL_SETTINGS_MANAGE")).containsExactlyInAnyOrderElementsOf(approvers);
+        assertThat(jdbc.queryForMap("SELECT module_code, action, scope FROM permissions WHERE code = 'BILL_SETTINGS_MANAGE'"))
+                .containsEntry("module_code", "MAINTENANCE_BILLS").containsEntry("action", "MANAGE")
+                .containsEntry("scope", "SOCIETY");
         assertThat(holders("PARKING_PAYMENT_MANAGE")).containsExactlyInAnyOrderElementsOf(approvers);
         assertThat(holders("PARKING_RATE_MANAGE")).containsExactlyInAnyOrderElementsOf(approvers);
         assertThat(holders("BILL_CREATE")).containsExactlyInAnyOrderElementsOf(bookkeepers);

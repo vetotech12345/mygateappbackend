@@ -72,6 +72,16 @@ public interface MaintenanceBillRepository extends JpaRepository<MaintenanceBill
     long countOverdue(@Param("societyId") UUID societyId, @Param("flatIds") Collection<UUID> flatIds,
                       @Param("today") LocalDate today);
 
+    /** What is left of the unsettled bills whose due date has ended ({@code dueDate < today}). */
+    @Query("""
+            SELECT COALESCE(SUM(b.total - b.paid), 0) FROM MaintenanceBill b
+            WHERE b.societyId = :societyId AND b.flat.id IN :flatIds AND b.dueDate < :today
+              AND b.status IN (com.mygateapp.billing.entity.MaintenanceBill.Status.UNPAID,
+                               com.mygateapp.billing.entity.MaintenanceBill.Status.PARTIALLY_PAID)
+            """)
+    BigDecimal sumOverdue(@Param("societyId") UUID societyId, @Param("flatIds") Collection<UUID> flatIds,
+                          @Param("today") LocalDate today);
+
     /** Earliest due date of the unsettled bills that are not overdue yet. */
     @Query("""
             SELECT MIN(b.dueDate) FROM MaintenanceBill b

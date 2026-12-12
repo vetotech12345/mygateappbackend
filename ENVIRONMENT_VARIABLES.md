@@ -92,7 +92,8 @@ settings; see "Startup checks" below.
 | `PUBLIC_BASE_URL` | empty | Base of the signed file-download links (`https://api.example.com`); empty = taken from the request. |
 | `RATE_LIMIT_ENABLED`, `RATE_LIMIT_PER_MINUTE` | `true`, `240` | Per signed-in user, otherwise per IP, for the whole API (OTP has its own stricter limits). |
 | `SWAGGER_ENABLED` | dev: on; prod: `false` | API docs at `/swagger-ui.html`. Keep off in production. |
-| `JOBS_ENABLED` | `true` | Scheduled jobs: visitor and pass expiry and parking jobs (every minute), push retries (15 s), payment reconciliation (5 min), nightly retention (03:30 and 03:45). Tests turn them off. |
+| `JOBS_ENABLED` | `true` | Scheduled jobs: visitor and pass expiry and parking jobs (every minute), push retries (15 s), payment reconciliation (5 min), maintenance billing (15 min), nightly retention (03:30 and 03:45). Tests turn them off. |
+| `APP_JOBS_BILLING_DELAY` | `PT15M` | Pause between runs of the maintenance billing job (late fees and bill reminders, V23). Reminders go out only between 09:00 and 21:00 society time, so keep it well under an hour. Optional. |
 | `DEV_SEED` | dev profile: `true` | Creates the demo society GREENWOOD. Dev profile only. |
 
 ### Startup checks (prod profile)

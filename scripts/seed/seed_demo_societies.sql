@@ -157,6 +157,7 @@ DECLARE
     car_slots uuid[]; car_areas uuid[]; bike_slots uuid[]; vp_slots uuid[]; car_n int; bike_n int; permit_n int; req_n int;
     alloc_id uuid; permit_id uuid; sess_id uuid; reg_status text; model text;
     v_poll uuid; opts uuid[]; ev_id uuid; am_id uuid; am record; v_notice uuid;
+    parcel_id uuid; parcel_st text; parcel_done timestamptz; pkgs int;
     items text[];
 BEGIN
     IF EXISTS (SELECT 1 FROM societies WHERE code = ANY (codes)) THEN
@@ -670,6 +671,25 @@ BEGIN
                 PERFORM pg_temp.ev('delivery_events', 'delivery_id', vid, soc, 'LEAVE_AT_GATE', 'LEFT_AT_GATE',
                                    'Resident asked to leave it at the gate', NULL, occ_users[idx], occ_names[idx], NULL,
                                    ts + interval '1 minute');
+                -- The parcel kept at the desk (V26): the last two days' still wait for the flat, older ones were collected.
+                parcel_id := gen_random_uuid();
+                parcel_st := CASE WHEN ts > now_ts - interval '2 days' THEN 'RECEIVED' ELSE 'COLLECTED' END;
+                parcel_done := CASE WHEN parcel_st = 'COLLECTED' THEN ts + make_interval(hours => pg_temp.rint(1, 10)) END;
+                SELECT package_count INTO pkgs FROM deliveries WHERE id = vid;
+                INSERT INTO parcels (id, society_id, flat_id, gate_id, delivery_id, courier, package_count, status,
+                                     received_at, received_by, closed_at, closed_by, closed_gate_id, created_at, updated_at)
+                VALUES (parcel_id, soc, occ_flats[idx], gates[j], vid, purpose, pkgs, parcel_st, ts + interval '1 minute',
+                        guard_users[gi], parcel_done, CASE WHEN parcel_done IS NOT NULL THEN guard_users[gi] END,
+                        CASE WHEN parcel_done IS NOT NULL THEN gates[j] END, ts + interval '1 minute',
+                        coalesce(parcel_done, ts + interval '1 minute'));
+                PERFORM pg_temp.ev('parcel_events', 'parcel_id', parcel_id, soc, 'RECEIVED', 'RECEIVED',
+                                   'Kept at ' || gate_names[j], 'The resident asked to leave it at the gate.',
+                                   guard_users[gi], guard_names[gi], gates[j], ts + interval '1 minute');
+                IF parcel_done IS NOT NULL THEN
+                    PERFORM pg_temp.ev('parcel_events', 'parcel_id', parcel_id, soc, 'COLLECTED', 'COLLECTED',
+                                       'Collected at ' || gate_names[j], NULL, guard_users[gi], guard_names[gi],
+                                       gates[j], parcel_done);
+                END IF;
             ELSIF st = 'REJECTED' THEN
                 PERFORM pg_temp.ev('delivery_events', 'delivery_id', vid, soc, 'REJECT', 'REJECTED', 'Rejected by resident',
                                    NULL, occ_users[idx], occ_names[idx], NULL, ts + interval '1 minute');
@@ -895,19 +915,27 @@ BEGIN
                                                       changed_by_name, changed_at)
                 VALUES (gen_random_uuid(), rid, 'OPEN', 'IN_PROGRESS', 'Work started', 'Assigned to ' || pname, uid, pname,
                         ts + interval '1 day');
-                INSERT INTO complaint_comments (id, complaint_id, author_id, author_name, body, internal, created_at)
-                VALUES (gen_random_uuid(), rid, uid, pname,
+                -- Chat (V24): an office reply and an internal note, numbered 1 and 2; the office has read both.
+                INSERT INTO complaint_comments (id, complaint_id, message_no, author_id, author_name, author_side, body,
+                                                internal, created_at)
+                VALUES (gen_random_uuid(), rid, 1, uid, pname, 'OFFICE',
                         pg_temp.pick(ARRAY['Our technician will visit tomorrow between 10 AM and 12 PM.',
                                            'We have informed the vendor. It should be fixed in two days.',
                                            'Team is on it, thank you for reporting.']), false, ts + interval '1 day'),
-                       (gen_random_uuid(), rid, uid, pname,
+                       (gen_random_uuid(), rid, 2, uid, pname, 'OFFICE',
                         pg_temp.pick(ARRAY['Vendor quote of Rs 2,500 approved by the treasurer.',
                                            'Same issue was reported last month in this tower.',
                                            'Spare part ordered.']), true, ts + interval '1 day 1 hour');
+                INSERT INTO complaint_chat_reads (complaint_id, user_id, side, read_no, read_at)
+                VALUES (rid, uid, 'OFFICE', 2, ts + interval '1 day 1 hour');
+                -- Half the residents answered (and so read the reply); the others still have it unread.
                 IF random() < 0.5 THEN
-                    INSERT INTO complaint_comments (id, complaint_id, author_id, author_name, body, internal, created_at)
-                    VALUES (gen_random_uuid(), rid, occ_users[idx], occ_names[idx], 'Thanks, please come in the morning.',
-                            false, ts + interval '1 day 2 hours');
+                    INSERT INTO complaint_comments (id, complaint_id, message_no, author_id, author_name, author_side,
+                                                    body, internal, created_at)
+                    VALUES (gen_random_uuid(), rid, 3, occ_users[idx], occ_names[idx], 'RESIDENT',
+                            'Thanks, please come in the morning.', false, ts + interval '1 day 2 hours');
+                    INSERT INTO complaint_chat_reads (complaint_id, user_id, side, read_no, read_at)
+                    VALUES (rid, occ_users[idx], 'RESIDENT', 3, ts + interval '1 day 2 hours');
                 END IF;
             END IF;
             IF st IN ('RESOLVED', 'CLOSED') THEN
@@ -1020,6 +1048,31 @@ BEGIN
                                            [1 + abs(hashtext(b.flat_id::text || per)) % 7] AS method) px
             WHERE b.society_id = soc AND b.period = per AND b.paid > 0;
         END LOOP;
+        -- Payment receipts (V23), numbered in the order of payment as the application numbers them.
+        INSERT INTO maintenance_bill_receipts (id, society_id, payment_id, bill_id, flat_id, receipt_number, issued_at,
+                                               society_name, society_address, flat_label, payer_name, bill_number,
+                                               bill_period, amount, currency, method, reference, paid_at, bill_total,
+                                               balance_after, received_by_name)
+        SELECT gen_random_uuid(), p.society_id, p.id, b.id, b.flat_id,
+               s_code || '-MR-' || EXTRACT(YEAR FROM p.paid_at AT TIME ZONE zone)::int || '-'
+                   || (1000 + ROW_NUMBER() OVER (ORDER BY p.paid_at, p.id)),
+               p.created_at, so.name,
+               LEFT(concat_ws(', ', so.address_line1, so.address_line2, so.city, so.state || ' ' || so.pin_code), 400),
+               LEFT(t3.code || '-' || COALESCE(w3.name || '-', '') || f3.flat_number, 80), NULL,
+               b.bill_number, b.period, p.amount, b.currency, p.method, p.reference, p.paid_at, b.total,
+               GREATEST(b.total - SUM(p.amount) OVER (PARTITION BY p.bill_id ORDER BY p.paid_at, p.id), 0),
+               LEFT(u3.name, 80)
+        FROM maintenance_bill_payments p
+        JOIN maintenance_bills b ON b.id = p.bill_id
+        JOIN societies so ON so.id = p.society_id
+        JOIN flats f3 ON f3.id = b.flat_id
+        JOIN towers t3 ON t3.id = f3.tower_id
+        LEFT JOIN wings w3 ON w3.id = f3.wing_id
+        LEFT JOIN users u3 ON u3.id = p.recorded_by
+        WHERE p.society_id = soc;
+        INSERT INTO society_counters (society_id, counter_name, current_value)
+        SELECT soc, 'MAINTENANCE_RECEIPT', 1000 + COUNT(*) FROM maintenance_bill_payments WHERE society_id = soc
+        ON CONFLICT (society_id, counter_name) DO UPDATE SET current_value = EXCLUDED.current_value;
 
         -- ------------------------------------------------------------------------------------ amenities
         INSERT INTO amenities (id, society_id, name, description, location, opens_at, closes_at, slot_minutes, max_guests,

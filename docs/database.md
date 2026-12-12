@@ -25,6 +25,10 @@ PostgreSQL (17 in development and tests; 13+ supported). The schema is owned by 
 | `V20__recurring_visitor_invitations` | Recurring invitations: `visitors.recurrence_days`, `daily_start`, `daily_end` (weekly schedule of a multiple-entry pass, at most 90 days) |
 | `V21__gate_offline_actions` | Guard offline mode: gate_offline_actions keeps every exit the gate phone recorded without network and sent later (applied or refused, with the reason) |
 | `V22__indexes_for_cleanup_jobs` | Indexes for the nightly clean-up: `notification_outbox (notification_id)` (old notifications cascade to their push jobs) and every column that refers to `stored_files` (visitor and staff photos, avatars, complaint and notice attachments, Add Home proofs) |
+| `V23__advanced_maintenance_billing` | Late fees, bill reminders and receipts: society_billing_settings, maintenance_bill_late_fees, maintenance_bill_reminders, maintenance_bill_receipts (append-only); `maintenance_bill_lines.kind` and `late_fee_id`, `maintenance_bills.late_fee_next_on`; permission `BILL_SETTINGS_MANAGE`. Every existing payment gets its receipt |
+| `V24__complaint_chat` | Complaint chat between the flat and the society office: complaint_comments gains `message_no` (1, 2, 3 … per complaint), `author_side` (RESIDENT / OFFICE) and `client_id` (a resend is stored once) and becomes append-only; complaint_comment_attachments (up to 3 files per message), complaint_chat_reads (read position per complaint and user). Existing comments are numbered in the order they were written |
+| `V25__complaint_comment_insert_defaults` | Trigger `trg_complaint_comments_defaults`: numbers a comment and sets its side when an older backend (an image rolled back after V24) inserts one without them |
+| `V26__parcel_handover` | Parcels kept at a gate's security desk for a flat: parcels (courier, packages, status RECEIVED / COLLECTED / RETURNED, desk or locker, collection-code version and wrong tries, the delivery it came from), parcel_events (append-only history). Collection codes are derived from the server secret, never stored |
 
 New changes always go into a new `V<next>__...` file; applied migrations are never edited.
 
@@ -63,6 +67,10 @@ erDiagram
     FLATS ||--o{ DELIVERIES : ""
     SOCIETY_GATES ||--o{ DELIVERIES : ""
     DELIVERIES ||--o{ DELIVERY_EVENTS : "immutable history"
+    FLATS ||--o{ PARCELS : ""
+    SOCIETY_GATES ||--o{ PARCELS : "kept at"
+    DELIVERIES |o--o| PARCELS : "left at the gate"
+    PARCELS ||--o{ PARCEL_EVENTS : "immutable history"
 
     SOCIETIES ||--o{ DOMESTIC_STAFF : ""
     DOMESTIC_STAFF ||--o{ DOMESTIC_STAFF_FLAT_ASSIGNMENTS : ""
@@ -150,8 +158,8 @@ erDiagram
 * CHECK constraints: status enums, invitation must have a pass code and a valid window, a visitor can only be
   inside/exited when approved and with entry time, exit ≥ entry, counts within limits.
 * `@Version` optimistic locking on mutable aggregates, plus row locks for state transitions.
-* `BEFORE UPDATE` triggers make `visitor_events`, `delivery_events`, `complaint_status_history` and `audit_logs`
-  append-only.
+* `BEFORE UPDATE` triggers make `visitor_events`, `delivery_events`, `complaint_status_history`, `parcel_events` (V26), `complaint_comments`
+  (V24), `maintenance_bill_receipts` (V23) and `audit_logs` append-only, among others.
 * Timestamps are `timestamptz` (UTC); "today" is computed in the society's `time_zone`.
 * **RBAC scope triggers (V13)**: `role_permissions` refuses a platform permission on a non-platform role and a
   resident-app / guard-app permission on any other role type; `society_memberships` refuses a platform role and a
@@ -193,6 +201,7 @@ statuses (`ACTIVE/INACTIVE`, membership `ENDED`) so that history stays queryable
 | --- | --- | --- |
 | Visitor name, mobile, vehicle, photo | Residents of the visited flat, guards and admins of the society | Removed after `society_settings.visitor_retention_days` (default 365); the visit row and its history remain without personal data (`anonymized_at` set) |
 | Delivery agent name / mobile | Same as visitors | Same retention |
+| Parcel description and the name of who collected it | Residents of the flat, guards and the office of the society (the collection code only the flat's residents) | Removed `visitor_retention_days` after the parcel was collected or returned; the parcel and its history remain (`anonymized_at` set) |
 | Notifications | The recipient | Deleted after 180 days |
 | Refresh sessions | Nobody (hashes only) | Deleted 7 days after expiry |
 | Invitation pass codes | Flat residents and admins; guards see `******` except when verifying | Unusable after the window; removed with retention |

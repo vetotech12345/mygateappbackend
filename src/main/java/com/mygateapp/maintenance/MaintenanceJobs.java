@@ -2,6 +2,7 @@ package com.mygateapp.maintenance;
 
 import com.mygateapp.auth.repository.RefreshSessionRepository;
 import com.mygateapp.deliveries.service.DeliveryService;
+import com.mygateapp.parcels.service.ParcelService;
 import com.mygateapp.visitors.repository.VisitorRepository;
 import com.mygateapp.visitors.service.VisitorService;
 import java.time.Clock;
@@ -31,15 +32,17 @@ public class MaintenanceJobs {
     private final VisitorRepository visitors;
     private final VisitorService visitorService;
     private final DeliveryService deliveryService;
+    private final ParcelService parcelService;
     private final RefreshSessionRepository sessions;
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
     public MaintenanceJobs(VisitorRepository visitors, VisitorService visitorService, DeliveryService deliveryService,
-                           RefreshSessionRepository sessions, JdbcTemplate jdbc, Clock clock) {
+                           ParcelService parcelService, RefreshSessionRepository sessions, JdbcTemplate jdbc, Clock clock) {
         this.visitors = visitors;
         this.visitorService = visitorService;
         this.deliveryService = deliveryService;
+        this.parcelService = parcelService;
         this.sessions = sessions;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -94,10 +97,11 @@ public class MaintenanceJobs {
             }
         } while (batch.size() == 500 && ++batches < MAX_RETENTION_BATCHES);
         int deliveries = deliveryService.anonymizeExpired(now);
+        int parcels = parcelService.anonymizeExpired(now);
         int notifications = deleteOldNotifications(now);
         int expiredSessions = deleteExpiredSessions(now);
-        log.info("Retention: {} visitors and {} deliveries anonymised, {} notifications and {} sessions deleted",
-                anonymized, deliveries, notifications, expiredSessions);
+        log.info("Retention: {} visitors, {} deliveries and {} parcels anonymised, {} notifications and {} sessions deleted",
+                anonymized, deliveries, parcels, notifications, expiredSessions);
     }
 
     int deleteOldNotifications(Instant now) {

@@ -38,9 +38,16 @@ class ApplicationStartupIT extends IntegrationTest {
     void historyTablesAreImmutable() {
         // V4/V6/V7: visitor, delivery, complaint history and audit log; V9: parking movements, payment events, receipts;
         // V10: gate pass, kid exit pass and emergency alert history; V11: maintenance bill payments;
-        // V17: online payment order events.
+        // V17: online payment order events; V23: maintenance payment receipts; V24: complaint chat messages;
+        // V26: parcel history.
         assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'trg_%_immutable'", Integer.class)).isEqualTo(12);
+                "SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'trg_%_immutable'", Integer.class)).isEqualTo(15);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pg_trigger WHERE tgname = 'trg_maintenance_bill_receipts_immutable'",
+                Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pg_trigger WHERE tgname = 'trg_complaint_comments_immutable'",
+                Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pg_trigger WHERE tgname = 'trg_parcel_events_immutable'",
+                Integer.class)).isOne();
     }
 
     @Test

@@ -151,6 +151,14 @@ class OnlinePaymentIT extends ParkingTestSupport {
         assertThat(bill.get("payments")).hasSize(1);
         assertThat(text(bill.get("payments").get(0), "method")).isEqualTo("ONLINE");
         assertThat(text(bill.get("payments").get(0), "reference")).isEqualTo(paymentId);
+        // V23: the verified payment has a receipt made out to the resident who paid.
+        JsonNode receipt = sendOk("GET", "/api/v1/maintenance-bills/receipts/"
+                + text(bill.get("payments").get(0), "receiptId"), null, token);
+        assertThat(text(receipt, "payerName")).isEqualTo("Aarav Mehta");
+        assertThat(receipt.get("receivedBy").isNull()).isTrue();
+        assertThat(text(receipt, "amount.amount")).isEqualTo("4250.00");
+        assertThat(text(receipt, "balanceAfter.amount")).isEqualTo("0.00");
+        assertThat(text(receipt, "receiptNumber")).isEqualTo(text(bill.get("payments").get(0), "receiptNumber"));
 
         // Verifying again, or the webhook arriving afterwards, changes nothing.
         assertThat(text(sendOk("POST", url + "/verify", result, token), "status")).isEqualTo("PAID");

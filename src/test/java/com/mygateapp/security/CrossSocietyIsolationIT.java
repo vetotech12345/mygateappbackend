@@ -28,6 +28,7 @@ class CrossSocietyIsolationIT extends IntegrationTest {
     String complaintId;
     String noticeId;
     String residentId;
+    String parcelId;
 
     @BeforeEach
     void twoSocieties() throws Exception {
@@ -49,6 +50,8 @@ class CrossSocietyIsolationIT extends IntegrationTest {
         noticeId = sendOk("POST", "/api/v1/notices", Map.of("title", "Private notice", "body", "Only for A", "category",
                 "GENERAL", "audience", "ALL", "publish", true), a.adminToken()).get("id").asString();
         residentId = sendOk("GET", "/api/v1/residents?q=Aarav", null, a.adminToken()).get("content").get(0).get("id").asString();
+        parcelId = sendOk("POST", "/api/v1/parcels", Map.of("flatId", a.flat101(), "courier", "Amazon"), a.guardToken())
+                .get("id").asString();
     }
 
     @Test
@@ -60,6 +63,8 @@ class CrossSocietyIsolationIT extends IntegrationTest {
                 "/api/v1/domestic-staff/" + staffId,
                 "/api/v1/domestic-staff/" + staffId + "/attendance",
                 "/api/v1/complaints/" + complaintId,
+                "/api/v1/complaints/" + complaintId + "/messages",
+                "/api/v1/parcels/" + parcelId,
                 "/api/v1/notices/" + noticeId,
                 "/api/v1/residents/" + residentId,
                 "/api/v1/flats/" + a.flat101(),
@@ -87,6 +92,13 @@ class CrossSocietyIsolationIT extends IntegrationTest {
                 "category", "MAID"), b.adminToken());
         assertDenied("PATCH", "/api/v1/complaints/" + complaintId + "/status", Map.of("status", "CLOSED"), b.adminToken());
         assertDenied("POST", "/api/v1/complaints/" + complaintId + "/comments", Map.of("body", "hello"), b.adminToken());
+        assertDenied("POST", "/api/v1/complaints/" + complaintId + "/messages", Map.of("body", "hello"), b.adminToken());
+        assertDenied("POST", "/api/v1/complaints/" + complaintId + "/messages", Map.of("body", "hello"), b.resident101Token());
+        assertDenied("POST", "/api/v1/complaints/" + complaintId + "/messages/read", Map.of("upTo", 1), b.resident101Token());
+        assertDenied("POST", "/api/v1/parcels/" + parcelId + "/handover", Map.of("code", "123456"), b.guardToken());
+        assertDenied("POST", "/api/v1/parcels/" + parcelId + "/return", Map.of("reason", "No"), b.guardToken());
+        assertDenied("POST", "/api/v1/parcels/" + parcelId + "/new-code", null, b.resident101Token());
+        assertDenied("POST", "/api/v1/parcels", Map.of("flatId", a.flat101(), "courier", "Fake"), b.guardToken());
         assertDenied("DELETE", "/api/v1/notices/" + noticeId, null, b.adminToken());
         assertDenied("POST", "/api/v1/residents/" + residentId + "/end", null, b.adminToken());
         assertDenied("PATCH", "/api/v1/flats/" + a.flat101() + "/status", Map.of("status", "INACTIVE"), b.adminToken());
@@ -106,17 +118,20 @@ class CrossSocietyIsolationIT extends IntegrationTest {
         assertThat(visitor.get("status").asString()).isEqualTo("PENDING");
         assertThat(sendOk("GET", "/api/v1/complaints/" + complaintId, null, a.resident101Token()).get("status").asString())
                 .isEqualTo("OPEN");
+        assertThat(sendOk("GET", "/api/v1/parcels/" + parcelId, null, a.resident101Token()).get("status").asString())
+                .isEqualTo("RECEIVED");
     }
 
     @Test
     void listsNeverContainAnotherSocietysRecords() throws Exception {
         for (String url : List.of("/api/v1/visitors", "/api/v1/deliveries", "/api/v1/domestic-staff", "/api/v1/notices",
-                "/api/v1/guards/activity")) {
+                "/api/v1/guards/activity", "/api/v1/parcels")) {
             JsonNode page = sendOk("GET", url, null, b.guardToken());
             assertThat(page.get("content").valueStream().map(n -> n.get("id").asString()).toList())
-                    .as(url).doesNotContain(visitorId, inviteId, deliveryId, staffId, noticeId);
+                    .as(url).doesNotContain(visitorId, inviteId, deliveryId, staffId, noticeId, parcelId);
         }
         assertThat(sendOk("GET", "/api/v1/complaints", null, b.adminToken()).get("totalElements").asInt()).isZero();
+        assertThat(sendOk("GET", "/api/v1/parcels", null, b.adminToken()).get("totalElements").asInt()).isZero();
         assertThat(sendOk("GET", "/api/v1/residents", null, b.adminToken()).get("content").valueStream()
                 .map(n -> n.get("id").asString()).toList()).doesNotContain(residentId);
         // The X-Society-Id header cannot be used to switch into a foreign society.
